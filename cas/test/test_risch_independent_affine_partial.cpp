@@ -10,6 +10,7 @@ int main(){
     exact_expr b = context.symbol("b");
     exact_expr scale = context.symbol("scale");
     exact_expr slope = context.symbol("slope");
+    exact_expr root_scale = context.symbol("root_scale");
     exact_expr input = context.exponential(context.power(x,
         context.integer(3))) /
         (context.power(x + a, context.integer(2)) *
@@ -141,9 +142,13 @@ int main(){
                       << sample << '\n';
             return 1;
         }
+    exact_expr nonzero_radical = context.square_root(context.i());
+    exact_expr nonzero_exponential = context.exponential(a);
     exact_expr factored_slope_input = context.exponential(context.power(x,
         context.integer(3))) /
-        (context.i() * slope * (x + a) * (x + a) * (x + b));
+        (nonzero_exponential * context.absolute_value(nonzero_radical) *
+         nonzero_radical * context.square_root(root_scale) * slope *
+         (x + a) * (x + a) * (x + b));
     risch_result factored_slope_result = context.integrate_elementary(
         factored_slope_input, x, options);
     if(factored_slope_result.status != risch_status::unsupported ||
@@ -154,11 +159,24 @@ int main(){
            factored_slope_result.conditions.end(), slope) ==
            factored_slope_result.conditions.end() ||
        std::find(factored_slope_result.conditions.begin(),
-           factored_slope_result.conditions.end(), context.i()) !=
+           factored_slope_result.conditions.end(), root_scale) ==
+           factored_slope_result.conditions.end() ||
+       std::find(factored_slope_result.conditions.begin(),
+           factored_slope_result.conditions.end(),
+           context.square_root(root_scale)) !=
+           factored_slope_result.conditions.end() ||
+       std::find(factored_slope_result.conditions.begin(),
+           factored_slope_result.conditions.end(), nonzero_exponential) !=
+           factored_slope_result.conditions.end() ||
+       std::find(factored_slope_result.conditions.begin(),
+           factored_slope_result.conditions.end(), nonzero_radical) !=
            factored_slope_result.conditions.end()){
-        std::cerr << "factored slope condition was not propagated: status="
+        std::cerr << "factored radical/slope conditions were mishandled: status="
                   << (int)factored_slope_result.status << " diagnostic="
-                  << factored_slope_result.diagnostic << '\n';
+                  << factored_slope_result.diagnostic << " conditions={";
+        for(const exact_expr &condition : factored_slope_result.conditions)
+            std::cerr << condition.to_string() << ", ";
+        std::cerr << "}\n";
         return 1;
     }
     exact_expr factored_slope_error = context.differentiate(
@@ -166,6 +184,8 @@ int main(){
         factored_slope_result.remainder - factored_slope_input;
     factored_slope_error = context.substitute(factored_slope_error, slope,
         context.integer(2));
+    factored_slope_error = context.substitute(factored_slope_error,
+        root_scale, context.integer(5));
     factored_slope_error = context.substitute(factored_slope_error, a,
         context.integer(1));
     factored_slope_error = context.substitute(factored_slope_error, b,
@@ -182,6 +202,9 @@ int main(){
         factored_slope_input, x, options);
     if(assumed_slope_result.status != risch_status::unsupported ||
        !has_separation_condition(assumed_slope_result.conditions) ||
+       std::find(assumed_slope_result.conditions.begin(),
+           assumed_slope_result.conditions.end(), root_scale) ==
+           assumed_slope_result.conditions.end() ||
        std::find(assumed_slope_result.conditions.begin(),
            assumed_slope_result.conditions.end(), slope) !=
            assumed_slope_result.conditions.end()){

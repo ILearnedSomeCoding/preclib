@@ -1,5 +1,6 @@
 #include "../prec_cas.hpp"
 
+#include <algorithm>
 #include <iostream>
 #include <tuple>
 
@@ -1144,8 +1145,14 @@ int main(){
        symbolic_logistic_result.remainder != context.integer(0) ||
        context.simplify(symbolic_logistic_result.elementary_part -
                         symbolic_logistic_expected) != context.integer(0) ||
-       symbolic_logistic_result.conditions.size() != 1 ||
-       symbolic_logistic_result.conditions[0] != symbolic_slope){
+       symbolic_logistic_result.conditions.size() != 2 ||
+       std::find(symbolic_logistic_result.conditions.begin(),
+           symbolic_logistic_result.conditions.end(), symbolic_slope) ==
+           symbolic_logistic_result.conditions.end() ||
+       std::find(symbolic_logistic_result.conditions.begin(),
+           symbolic_logistic_result.conditions.end(),
+           context.integer(1) + context.exponential(symbolic_slope * x)) ==
+           symbolic_logistic_result.conditions.end()){
         std::cerr << "symbolic-slope rational exponential integral failed: "
                   << symbolic_logistic_result.diagnostic
                   << " primitive="
@@ -1167,8 +1174,15 @@ int main(){
        context.simplify(symbolic_logistic_numerator_result.elementary_part -
                         symbolic_logistic_numerator_expected) !=
            context.integer(0) ||
-       symbolic_logistic_numerator_result.conditions.size() != 1 ||
-       symbolic_logistic_numerator_result.conditions[0] != symbolic_slope){
+       symbolic_logistic_numerator_result.conditions.size() != 2 ||
+       std::find(symbolic_logistic_numerator_result.conditions.begin(),
+           symbolic_logistic_numerator_result.conditions.end(),
+           symbolic_slope) ==
+           symbolic_logistic_numerator_result.conditions.end() ||
+       std::find(symbolic_logistic_numerator_result.conditions.begin(),
+           symbolic_logistic_numerator_result.conditions.end(),
+           context.integer(1) + context.exponential(symbolic_slope * x)) ==
+           symbolic_logistic_numerator_result.conditions.end()){
         std::cerr << "symbolic-slope exponential numerator integral failed: "
                   << symbolic_logistic_numerator_result.diagnostic
                   << " primitive="
@@ -1212,7 +1226,11 @@ int main(){
                   << " conditions="
                   << sum_mixed_tower_log_result.conditions.size()
                   << " derivative error="
-                  << sum_mixed_tower_derivative_error.to_string() << '\n';
+                  << sum_mixed_tower_derivative_error.to_string()
+                  << " {";
+        for(const exact_expr &condition : sum_mixed_tower_log_result.conditions)
+            std::cerr << condition.to_string() << ", ";
+        std::cerr << "}\n";
         return 1;
     }
     exact_expr ordinary_chain_argument = context.sine(x) +
@@ -1604,14 +1622,19 @@ int main(){
         symbolic_repeated_pole_input, x);
     if(symbolic_repeated_pole_result.status != risch_status::elementary ||
        symbolic_repeated_pole_result.remainder != context.integer(0) ||
-       symbolic_repeated_pole_result.conditions.size() != 1 ||
-       symbolic_repeated_pole_result.conditions[0] != symbolic_slope){
+       symbolic_repeated_pole_result.conditions.size() != 2 ||
+       std::find(symbolic_repeated_pole_result.conditions.begin(),
+           symbolic_repeated_pole_result.conditions.end(), symbolic_slope) ==
+           symbolic_repeated_pole_result.conditions.end()){
         std::cerr << "symbolic-slope repeated-pole exponential integral failed: "
                   << symbolic_repeated_pole_result.diagnostic
                   << " primitive="
                   << symbolic_repeated_pole_result.elementary_part.to_string()
                   << " conditions="
-                  << symbolic_repeated_pole_result.conditions.size() << '\n';
+                  << symbolic_repeated_pole_result.conditions.size() << " {";
+        for(const exact_expr &condition : symbolic_repeated_pole_result.conditions)
+            std::cerr << condition.to_string() << "; ";
+        std::cerr << "}\n";
         return 1;
     }
     exact_expr symbolic_slope_polynomial = x * x + context.integer(2) * x +

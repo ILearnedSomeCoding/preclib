@@ -14423,8 +14423,12 @@ risch_result exact_context::integrate_elementary(
             if(integration_signed_exponent(part.operand(1), exponent) &&
                exponent < 0){
                 exact_expr base = part.operand(0);
-                if(!integration_depends_on(base, variable) &&
-                   !known_nonzero(base)){
+                integration_expr_poly rational_numerator,
+                    rational_denominator;
+                bool rational_base = integration_depends_on(base, variable) &&
+                    integration_parse_expr_rational(*this, base, variable,
+                        rational_numerator, rational_denominator, 64);
+                if(!known_nonzero(base) && !rational_base){
                     if(base.is_value() && base.value().is_zero()) invalid = true;
                     else if(std::find(result.conditions.begin(),
                             result.conditions.end(), base) == result.conditions.end())
@@ -14456,6 +14460,50 @@ risch_result exact_context::integrate_elementary(
     };
     collect_explicit_domain_arguments(collect_explicit_domain_arguments,
                                       result.elementary_part);
+    auto has_rational_log_argument = [&](const exact_expr &argument){
+        exact_expr rational_argument = argument;
+        while(rational_argument.operation() == exact_opcode::absolute_value)
+            rational_argument = rational_argument.operand(0);
+        integration_expr_poly numerator, denominator;
+        return integration_parse_expr_rational(*this, rational_argument,
+            variable, numerator, denominator, 64);
+    };
+    visited.clear();
+    auto collect_log_domain_conditions = [&](auto &&self,
+                                              const exact_expr &part) -> void{
+        if(!visited.insert(part.id()).second) return;
+        if(part.operation() == exact_opcode::natural_logarithm &&
+           part.operand_count() == 1){
+            exact_expr argument = part.operand(0);
+            while(argument.operation() == exact_opcode::absolute_value)
+                argument = argument.operand(0);
+            if(integration_depends_on(argument, variable) &&
+               !known_nonzero(argument) &&
+               !has_rational_log_argument(argument) &&
+               std::find(result.conditions.begin(), result.conditions.end(),
+                   argument) == result.conditions.end())
+                result.conditions.push_back(argument);
+        }
+        for(size_t i = 0; i < part.operand_count(); ++i)
+            self(self, part.operand(i));
+    };
+    collect_log_domain_conditions(collect_log_domain_conditions,
+                                  result.elementary_part);
+    auto normalize_nonzero_condition = [&](exact_expr condition){
+        while(condition.operation() == exact_opcode::square_root ||
+              condition.operation() == exact_opcode::absolute_value)
+            condition = condition.operand(0);
+        return condition;
+    };
+    for(exact_expr &condition : result.conditions)
+        condition = normalize_nonzero_condition(condition);
+    std::vector<exact_expr> unique_conditions;
+    unique_conditions.reserve(result.conditions.size());
+    for(const exact_expr &condition : result.conditions)
+        if(std::find(unique_conditions.begin(), unique_conditions.end(),
+                condition) == unique_conditions.end())
+            unique_conditions.push_back(condition);
+    result.conditions = std::move(unique_conditions);
     std::vector<exact_expr> unresolved_conditions;
     unresolved_conditions.reserve(result.conditions.size());
     for(const exact_expr &condition : result.conditions){
