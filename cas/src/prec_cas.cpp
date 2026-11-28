@@ -14427,7 +14427,8 @@ risch_result exact_context::integrate_elementary(
                     rational_denominator;
                 bool rational_base = integration_depends_on(base, variable) &&
                     integration_parse_expr_rational(*this, base, variable,
-                        rational_numerator, rational_denominator, 64);
+                        rational_numerator, rational_denominator,
+                        options.maximum_degree);
                 if(!known_nonzero(base) && !rational_base){
                     if(base.is_value() && base.value().is_zero()) invalid = true;
                     else if(std::find(result.conditions.begin(),
@@ -14466,7 +14467,7 @@ risch_result exact_context::integrate_elementary(
             rational_argument = rational_argument.operand(0);
         integration_expr_poly numerator, denominator;
         return integration_parse_expr_rational(*this, rational_argument,
-            variable, numerator, denominator, 64);
+            variable, numerator, denominator, options.maximum_degree);
     };
     visited.clear();
     auto collect_log_domain_conditions = [&](auto &&self,
@@ -14490,19 +14491,35 @@ risch_result exact_context::integrate_elementary(
     collect_log_domain_conditions(collect_log_domain_conditions,
                                   result.elementary_part);
     auto normalize_nonzero_condition = [&](exact_expr condition){
-        while(condition.operation() == exact_opcode::square_root ||
-              condition.operation() == exact_opcode::absolute_value)
-            condition = condition.operand(0);
+        for(;;){
+            if(condition.operation() == exact_opcode::square_root ||
+               condition.operation() == exact_opcode::absolute_value){
+                condition = condition.operand(0);
+                continue;
+            }
+            int64_t exponent = 0;
+            if(condition.operation() == exact_opcode::power &&
+               integration_signed_exponent(condition.operand(1), exponent) &&
+               exponent != 0){
+                condition = condition.operand(0);
+                continue;
+            }
+            break;
+        }
         return condition;
     };
     for(exact_expr &condition : result.conditions)
         condition = normalize_nonzero_condition(condition);
     std::vector<exact_expr> unique_conditions;
     unique_conditions.reserve(result.conditions.size());
-    for(const exact_expr &condition : result.conditions)
-        if(std::find(unique_conditions.begin(), unique_conditions.end(),
-                condition) == unique_conditions.end())
-            unique_conditions.push_back(condition);
+    std::unordered_set<uint32_t> seen_nonzero_conditions;
+    seen_nonzero_conditions.reserve(result.conditions.size() * 2);
+    for(const exact_expr &condition : result.conditions){
+        if(!seen_nonzero_conditions.insert(condition.id()).second) continue;
+        unique_conditions.push_back(condition);
+        exact_expr opposite = simplify(-condition);
+        seen_nonzero_conditions.insert(opposite.id());
+    }
     result.conditions = std::move(unique_conditions);
     std::vector<exact_expr> unresolved_conditions;
     unresolved_conditions.reserve(result.conditions.size());
@@ -14513,7 +14530,8 @@ risch_result exact_context::integrate_elementary(
             if(!explicit_domain_arguments.count(condition.id())) continue;
             integration_expr_poly condition_numerator, condition_denominator;
             if(integration_parse_expr_rational(*this, condition, variable,
-                    condition_numerator, condition_denominator, 64))
+                    condition_numerator, condition_denominator,
+                    options.maximum_degree))
                 continue;
         }
         if(known_nonzero(condition)) continue;

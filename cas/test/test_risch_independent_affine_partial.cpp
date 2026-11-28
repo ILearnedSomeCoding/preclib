@@ -28,10 +28,25 @@ int main(){
                 return true;
         return false;
     };
+    auto has_opposite_conditions = [&](const std::vector<exact_expr> &conditions){
+        for(size_t i = 0; i < conditions.size(); ++i)
+            for(size_t j = i + 1; j < conditions.size(); ++j)
+                if(context.simplify(conditions[i] + conditions[j]) ==
+                   context.integer(0))
+                    return true;
+        return false;
+    };
+    auto has_integer_power_condition = [&](const std::vector<exact_expr> &conditions){
+        for(const exact_expr &condition : conditions)
+            if(condition.operation() == exact_opcode::power) return true;
+        return false;
+    };
     if(result.status != risch_status::unsupported ||
        result.elementary_part == context.integer(0) ||
        result.remainder == context.integer(0) ||
-       !has_separation_condition(result.conditions)){
+       !has_separation_condition(result.conditions) ||
+       has_opposite_conditions(result.conditions) ||
+       has_integer_power_condition(result.conditions)){
         std::cerr << "status=" << (int)result.status << " diagnostic="
                   << result.diagnostic << " part="
                   << result.elementary_part.to_string() << " remainder="

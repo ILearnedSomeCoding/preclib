@@ -1877,6 +1877,32 @@ int main(){
                   << reciprocal_rational_exponential_result.diagnostic << '\n';
         return 1;
     }
+    exact_expr high_degree_rational_denominator = context.power(x,
+        context.integer(40)) + context.integer(1);
+    exact_expr high_degree_rational_primitive =
+        context.integer(1) / high_degree_rational_denominator;
+    exact_expr high_degree_rational_derivative = context.differentiate(
+        high_degree_rational_primitive, x);
+    risch_options high_degree_rational_budget;
+    high_degree_rational_budget.maximum_degree = 96;
+    high_degree_rational_budget.maximum_nodes = 20000;
+    risch_result high_degree_rational_result = context.integrate_elementary(
+        high_degree_rational_derivative, x, high_degree_rational_budget);
+    if(high_degree_rational_result.status != risch_status::elementary ||
+       high_degree_rational_result.remainder != context.integer(0) ||
+       !high_degree_rational_result.conditions.empty() ||
+       context.simplify(context.differentiate(
+           high_degree_rational_result.elementary_part, x) -
+           high_degree_rational_derivative) != context.integer(0)){
+        std::cerr << "configured degree budget was ignored while classifying "
+                     "rational domain conditions: "
+                  << high_degree_rational_result.diagnostic
+                  << " conditions={";
+        for(const exact_expr &condition : high_degree_rational_result.conditions)
+            std::cerr << condition.to_string() << ", ";
+        std::cerr << "}\n";
+        return 1;
+    }
     risch_options constrained;
     constrained.maximum_nodes = 64;
     constrained.maximum_degree = 64;
