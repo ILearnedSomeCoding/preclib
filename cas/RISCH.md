@@ -2289,4 +2289,5 @@ Taylor 主部构造给出证书：两边在每个互异极点有相同主部，�
 并在 `a=1,b=3,lambda=3` 后精确验证
 `D(elementary_part)+remainder=input`；
 `assume(lambda,positive)` 会消去 `lambda!=0`，但不消去与 `a-b` 有关的独立条件。
-另以 `(slope*x+slope*a)*(x+a)*(x+b)` 验证符号斜率条件、正性假设传播、同根极点归并及参数特化恒等式。
+另以 `(slope*x+slope*a)*(x+a)*(x+b)` 验证符号斜率条件和同根极点归并；
+`exp(x^3)/(i*slope*(x+a)^2*(x+b))` 验证乘积中独立常数因子的非零条件，且不为恒非零的 `i` 添加条件；正性假设传播及参数特化恒等式一并回归。

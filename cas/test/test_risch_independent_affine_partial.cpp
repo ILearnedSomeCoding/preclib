@@ -141,9 +141,45 @@ int main(){
                       << sample << '\n';
             return 1;
         }
+    exact_expr factored_slope_input = context.exponential(context.power(x,
+        context.integer(3))) /
+        (context.i() * slope * (x + a) * (x + a) * (x + b));
+    risch_result factored_slope_result = context.integrate_elementary(
+        factored_slope_input, x, options);
+    if(factored_slope_result.status != risch_status::unsupported ||
+       factored_slope_result.elementary_part == context.integer(0) ||
+       factored_slope_result.remainder == context.integer(0) ||
+       !has_separation_condition(factored_slope_result.conditions) ||
+       std::find(factored_slope_result.conditions.begin(),
+           factored_slope_result.conditions.end(), slope) ==
+           factored_slope_result.conditions.end() ||
+       std::find(factored_slope_result.conditions.begin(),
+           factored_slope_result.conditions.end(), context.i()) !=
+           factored_slope_result.conditions.end()){
+        std::cerr << "factored slope condition was not propagated: status="
+                  << (int)factored_slope_result.status << " diagnostic="
+                  << factored_slope_result.diagnostic << '\n';
+        return 1;
+    }
+    exact_expr factored_slope_error = context.differentiate(
+        factored_slope_result.elementary_part, x) +
+        factored_slope_result.remainder - factored_slope_input;
+    factored_slope_error = context.substitute(factored_slope_error, slope,
+        context.integer(2));
+    factored_slope_error = context.substitute(factored_slope_error, a,
+        context.integer(1));
+    factored_slope_error = context.substitute(factored_slope_error, b,
+        context.integer(3));
+    for(int64_t sample : {-2, 0, 1, 4})
+        if(context.simplify(context.substitute(factored_slope_error, x,
+                context.integer(sample))) != context.integer(0)){
+            std::cerr << "factored slope identity failed at "
+                      << sample << '\n';
+            return 1;
+        }
     context.assume(slope, "positive");
     risch_result assumed_slope_result = context.integrate_elementary(
-        merged_pole_input, x, options);
+        factored_slope_input, x, options);
     if(assumed_slope_result.status != risch_status::unsupported ||
        !has_separation_condition(assumed_slope_result.conditions) ||
        std::find(assumed_slope_result.conditions.begin(),

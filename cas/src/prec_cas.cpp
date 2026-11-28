@@ -11115,12 +11115,37 @@ static bool integration_affine_principal_parts(
     std::vector<pole_t> poles;
     std::vector<exact_expr> numerator_factors;
     bool valid = true;
-    auto require_nonzero = [&](const exact_expr &input){
-        exact_expr value = context.simplify(input);
-        if(value.is_value() && !value.value().is_approximate())
-            return !value.value().is_zero();
+    auto known_nonzero = [&](auto &&self, const exact_expr &value) -> bool{
+        if(!integration_exact_expression_tree(value) ||
+           integration_depends_on(value, variable)) return false;
+        if(value.is_value())
+            return !value.value().is_approximate() &&
+                !value.value().is_zero();
         if(integration_strictly_positive_constant(value) ||
            integration_strictly_positive_constant(-value)) return true;
+        exact_opcode op = value.operation();
+        if(op == exact_opcode::constant_e ||
+           op == exact_opcode::constant_pi ||
+           op == exact_opcode::constant_i ||
+           op == exact_opcode::exponential) return true;
+        if(op == exact_opcode::square_root ||
+           op == exact_opcode::absolute_value)
+            return self(self, value.operand(0));
+        if(op == exact_opcode::multiply){
+            for(size_t i = 0; i < value.operand_count(); ++i)
+                if(!self(self, value.operand(i))) return false;
+            return value.operand_count() != 0;
+        }
+        if(op == exact_opcode::power){
+            int64_t exponent = 0;
+            return integration_signed_exponent(value.operand(1), exponent) &&
+                (exponent == 0 || self(self, value.operand(0)));
+        }
+        return false;
+    };
+    auto require_nonzero = [&](const exact_expr &input){
+        exact_expr value = context.simplify(input);
+        if(known_nonzero(known_nonzero, value)) return true;
         if(!conditions || !integration_exact_expression_tree(value) ||
            integration_depends_on(value, variable) ||
            integration_expr_zero(context, value)) return false;
@@ -11169,6 +11194,10 @@ static bool integration_affine_principal_parts(
                 return;
             }
             if(p.size() == 1){
+                if(!require_nonzero(factor)){
+                    valid = false;
+                    return;
+                }
                 numerator_factors.push_back(context.power(factor,
                     context.integer(exponent)));
                 return;
