@@ -21582,11 +21582,13 @@ risch_result exact_context::integrate_elementary_impl(
         const numeric_value a=numerator[2], b=numerator[1], c=numerator[0];
         const numeric_value discriminant=numeric_value(4)*a*c-b*b;
         if(a.is_approximate() || discriminant.is_approximate() ||
-           a.is_negative() || a.is_zero() || discriminant.is_negative() ||
-           discriminant.is_zero()) return false;
+           a.is_zero() || discriminant.is_zero()) return false;
+        const bool hyperbolic=!a.is_negative() && !discriminant.is_negative();
+        const bool circular=a.is_negative() && discriminant.is_negative();
+        if(!hyperbolic && !circular) return false;
 
-        // 4*a*P = (2*a*x+b)^2 + discriminant; positivity makes the
-        // principal inverse-hyperbolic-sine derivative the positive root.
+        // 4*a*P = (2*a*x+b)^2 + discriminant; the conic orientation fixes
+        // which inverse-trig derivative matches the positive square root.
         integration_poly lhs=numerator;
         for(auto &coefficient : lhs)
             coefficient=coefficient*numeric_value(4)*a;
@@ -21598,8 +21600,15 @@ risch_result exact_context::integrate_elementary_impl(
             return false;
 
         const exact_expr linear_expr=integer(2)*value(a)*variable+value(b);
-        exact_expr candidate=inverse_hyperbolic_sine(
-            linear_expr/square_root(value(discriminant)))/square_root(value(a));
+        exact_expr candidate;
+        if(hyperbolic){
+            candidate=inverse_hyperbolic_sine(
+                linear_expr/square_root(value(discriminant)))/
+                square_root(value(a));
+        }else{
+            candidate=-asin(linear_expr/square_root(value(-discriminant)))/
+                square_root(value(-a));
+        }
         if(candidate.reachable_node_count()>options.maximum_nodes) return false;
         result.status=risch_status::elementary;
         result.elementary_part=std::move(candidate);
@@ -21642,7 +21651,6 @@ risch_result exact_context::integrate_elementary_impl(
         bool found_quadratic_point = false;
         numeric_value quadratic_x0;
         exact_expr quadratic_y0;
-        numeric_value quadratic_point_value;
         // Prefer a rational point, but retain an exact quadratic point as a fallback.
         for(int denominator = 1; denominator <= 8 && !found_rational_point; ++denominator){
             for(int magnitude = 0; magnitude <= 8 && !found_rational_point; ++magnitude){
@@ -21665,8 +21673,37 @@ risch_result exact_context::integrate_elementary_impl(
                     if(!found_quadratic_point){
                         quadratic_x0 = std::move(candidate_x);
                         quadratic_y0 = square_root(value(value_at_x));
-                        quadratic_point_value = std::move(value_at_x);
                         found_quadratic_point = true;
+                    }
+                }
+            }
+        }
+        if(!found_rational_point && !found_quadratic_point){
+            const numeric_value discriminant=b*b-numeric_value(4)*a*c;
+            const numeric_value center=-b/(numeric_value(2)*a);
+            numeric_value candidate_x=center;
+            bool has_real_point=true;
+            if(a.is_negative()){
+                has_real_point=!discriminant.is_negative() &&
+                    !discriminant.is_zero();
+            }else if(!discriminant.is_negative()){
+                // Move beyond the positive-discriminant roots using a rational
+                // offset larger than sqrt(discriminant)/(2*a).
+                candidate_x=center+(discriminant+numeric_value(1))/
+                    (numeric_value(2)*a);
+            }
+            if(has_real_point){
+                numeric_value value_at_x=(a*candidate_x+b)*candidate_x+c;
+                if(!value_at_x.is_negative()){
+                    numeric_value candidate_y;
+                    if(exact_nth_root(value_at_x,2,candidate_y)){
+                        x0=std::move(candidate_x);
+                        y0_expr=value(candidate_y);
+                        found_rational_point=true;
+                    }else{
+                        quadratic_x0=std::move(candidate_x);
+                        quadratic_y0=square_root(value(value_at_x));
+                        found_quadratic_point=true;
                     }
                 }
             }
@@ -21677,11 +21714,26 @@ risch_result exact_context::integrate_elementary_impl(
             y0_expr = std::move(quadratic_y0);
         }
         const bool has_quadratic_point = !found_rational_point;
-        const exact_expr point_generator = has_quadratic_point
-            ? y0_expr : exact_expr();
-        const integration_expr_poly point_modulus = has_quadratic_point
-            ? integration_expr_poly{-value(quadratic_point_value),integer(0),integer(1)}
-            : integration_expr_poly();
+        exact_expr point_generator;
+        integration_expr_poly point_modulus;
+        if(has_quadratic_point){
+            std::vector<exact_expr> constant_roots;
+            std::unordered_set<uint32_t> visited;
+            auto collect_constant_roots = [&](auto &&self,
+                    const exact_expr &part) -> void{
+                if(!visited.insert(part.id()).second) return;
+                if(part.operation()==exact_opcode::square_root &&
+                   part.operand(0).is_value() &&
+                   !part.operand(0).value().is_approximate())
+                    constant_roots.push_back(part);
+                for(size_t i=0;i<part.operand_count();++i)
+                    self(self,part.operand(i));
+            };
+            collect_constant_roots(collect_constant_roots,y0_expr);
+            if(constant_roots.size()!=1) return false;
+            point_generator=constant_roots[0];
+            point_modulus={-point_generator.operand(0),integer(0),integer(1)};
+        }
 
         exact_expr parameter;
         for(size_t suffix = 0;; ++suffix){

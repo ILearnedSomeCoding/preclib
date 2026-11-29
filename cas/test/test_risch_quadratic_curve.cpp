@@ -102,6 +102,49 @@ int main(){
     assert(no_rational_point_pole_result.status==risch_status::elementary);
     assert(no_rational_point_pole_result.remainder==context.integer(0));
 
+    exact_expr narrow_center=context.rational(
+        precq_t(precn_t(1),precn_t(100)));
+    exact_expr narrow_radius_squared=context.rational(
+        precq_t(precn_t(1),precn_t(99999999)));
+    exact_expr narrow_real_curve=-(x-narrow_center)*(x-narrow_center)+
+        narrow_radius_squared;
+    exact_expr narrow_curve_input=context.integer(1)/
+        ((x-narrow_center)*context.square_root(narrow_real_curve));
+    risch_result narrow_curve_result=context.integrate_elementary(
+        narrow_curve_input,x);
+    if(narrow_curve_result.status!=risch_status::elementary)
+        std::fprintf(stderr,"narrow real-point curve failed: %s\n",
+            narrow_curve_result.diagnostic.c_str());
+    assert(narrow_curve_result.status==risch_status::elementary);
+    assert(narrow_curve_result.remainder==context.integer(0));
+    exact_expr narrow_inverse_root=context.integer(1)/
+        context.square_root(narrow_real_curve);
+    risch_result narrow_inverse_root_result=context.integrate_elementary(
+        narrow_inverse_root,x);
+    assert(narrow_inverse_root_result.status==risch_status::elementary);
+    assert(narrow_inverse_root_result.remainder==context.integer(0));
+    auto contains_arcsine = [&](auto &&self,const exact_expr &part) -> bool{
+        if(part.operation()==exact_opcode::arc_sine) return true;
+        for(size_t i=0;i<part.operand_count();++i)
+            if(self(self,part.operand(i))) return true;
+        return false;
+    };
+    assert(contains_arcsine(contains_arcsine,
+        narrow_inverse_root_result.elementary_part));
+
+    exact_expr distant_center=context.integer(100);
+    exact_expr distant_curve_radical=(x-distant_center)*(x-distant_center)-
+        context.integer(40000);
+    exact_expr distant_curve_input=context.integer(1)/
+        ((x-distant_center)*context.square_root(distant_curve_radical));
+    risch_result distant_curve_result=context.integrate_elementary(
+        distant_curve_input,x);
+    if(distant_curve_result.status!=risch_status::elementary)
+        std::fprintf(stderr,"distant real-point curve failed: %s\n",
+            distant_curve_result.diagnostic.c_str());
+    assert(distant_curve_result.status==risch_status::elementary);
+    assert(distant_curve_result.remainder==context.integer(0));
+
     std::puts("risch genus-0 quadratic curve ok");
     return 0;
 }
