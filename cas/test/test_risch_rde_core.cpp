@@ -1655,6 +1655,30 @@ int main(){
                   << symbolic_slope_polynomial_result.diagnostic << '\n';
         return 1;
     }
+    exact_expr symbolic_degree_five_cofactor =
+        context.power(x,context.integer(5))+
+        context.integer(3)*context.power(x,context.integer(2))-
+        context.integer(7);
+    exact_expr symbolic_degree_five_input = symbolic_degree_five_cofactor*
+        symbolic_slope_exponential;
+    risch_result symbolic_degree_five_result = context.integrate_elementary(
+        symbolic_degree_five_input,x);
+    exact_expr symbolic_degree_five_error = context.simplify(context.expand(
+        context.differentiate(symbolic_degree_five_result.elementary_part,x)-
+        symbolic_degree_five_input,100000));
+    if(symbolic_degree_five_result.status != risch_status::elementary ||
+       symbolic_degree_five_result.remainder != context.integer(0) ||
+       symbolic_degree_five_error != context.integer(0) ||
+       symbolic_degree_five_result.conditions.size() != 1 ||
+       symbolic_degree_five_result.conditions[0] != symbolic_slope){
+        std::cerr << "symbolic-slope degree-five RDE failed: "
+                  << symbolic_degree_five_result.diagnostic
+                  << " primitive="
+                  << symbolic_degree_five_result.elementary_part.to_string()
+                  << " conditions="
+                  << symbolic_degree_five_result.conditions.size() << '\n';
+        return 1;
+    }
     exact_expr symbolic_slope_inverse_input = x /
         symbolic_slope_exponential;
     risch_result symbolic_slope_inverse_result = context.integrate_elementary(

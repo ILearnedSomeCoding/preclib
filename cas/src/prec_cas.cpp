@@ -22246,22 +22246,100 @@ risch_result exact_context::integrate_elementary_impl(
                 self(self,part.operand(i));
         };
         collect(collect,expression);
-        if(roots.size()!=1) return false;
+        if(roots.empty()) return false;
+        exact_expr normalized_expression=expression;
+        if(roots.size()>1){
+            struct radical_model{
+                integration_poly squarefree;
+                exact_expr scale;
+            };
+            auto model_for_root=[&](const exact_expr &candidate,
+                    radical_model &model){
+                integration_poly numerator,denominator;
+                if(!integration_parse_rational(candidate.operand(0),variable,
+                        numerator,denominator,degree_budget,degree_budget) ||
+                   !integration_normalize_rational(numerator,denominator) ||
+                   integration_zero_poly(numerator)) return false;
+                integration_poly product=integration_mul(numerator,denominator);
+                if(product.size()<2 || product.size()>degree_budget+1)
+                    return false;
+                const numeric_value leading_coefficient=product.back();
+                integration_poly monic_product=product;
+                for(numeric_value &coefficient:monic_product)
+                    coefficient=coefficient/leading_coefficient;
+                integration_poly repeated=integration_gcd_poly(monic_product,
+                    integration_derivative_poly(monic_product));
+                integration_poly layer;
+                if(!integration_divide_poly(monic_product,repeated,layer))
+                    return false;
+                integration_poly square{numeric_value(1)};
+                integration_poly squarefree{numeric_value(1)};
+                for(size_t multiplicity=1;layer.size()>1;++multiplicity){
+                    if(multiplicity>degree_budget) return false;
+                    integration_poly next=integration_gcd_poly(layer,repeated);
+                    integration_poly factor,next_repeated;
+                    if(!integration_divide_poly(layer,next,factor) ||
+                       !integration_divide_poly(repeated,next,next_repeated))
+                        return false;
+                    if(factor.size()>1){
+                        if(multiplicity/2)
+                            square=integration_mul(square,
+                                integration_pow_poly(factor,multiplicity/2));
+                        if(multiplicity&1)
+                            squarefree=integration_mul(squarefree,factor);
+                    }
+                    layer=std::move(next);
+                    repeated=std::move(next_repeated);
+                }
+                integration_poly expected=squarefree;
+                for(numeric_value &coefficient:expected)
+                    coefficient=coefficient*leading_coefficient;
+                integration_poly square_squared=integration_mul(square,square);
+                integration_poly reconstructed;
+                if(!integration_divide_poly(product,square_squared,
+                        reconstructed) || reconstructed!=expected ||
+                   integration_gcd_poly(reconstructed,
+                        integration_derivative_poly(reconstructed)).size()!=1)
+                    return false;
+                model.squarefree=std::move(reconstructed);
+                model.scale=integration_poly_expr(*this,square,variable)/
+                    integration_poly_expr(*this,denominator,variable);
+                return true;
+            };
+            radical_model reference_model;
+            if(!model_for_root(roots[0],reference_model)) return false;
+            for(size_t i=1;i<roots.size();++i){
+                radical_model candidate_model;
+                if(!model_for_root(roots[i],candidate_model) ||
+                   candidate_model.squarefree!=reference_model.squarefree)
+                    return false;
+                normalized_expression=substitute(normalized_expression,roots[i],
+                    candidate_model.scale/reference_model.scale*roots[0]);
+            }
+        }
         const exact_expr radicand=roots[0].operand(0);
         integration_poly radicand_numerator,radicand_denominator;
         if(!integration_parse_rational(radicand,variable,radicand_numerator,
                 radicand_denominator,degree_budget,degree_budget) ||
            !integration_normalize_rational(radicand_numerator,
-                radicand_denominator) || radicand_numerator.size()<2 ||
-           radicand_denominator.size()!=1 ||
+                radicand_denominator) ||
+           (radicand_numerator.size()==1 &&
+            radicand_denominator.size()==1) ||
            integration_zero_poly(radicand_numerator)) return false;
         bool radicand_is_square=false;
         if(!integration_rational_square_status(radicand,variable,
                 degree_budget,radicand_is_square) || radicand_is_square)
             return false;
 
-        const numeric_value leading=radicand_numerator.back();
-        integration_poly monic=radicand_numerator;
+        // For a reduced rational radicand N/D, rewrite sqrt(N/D) as
+        // sqrt(N*D)/D. This turns the curve into a polynomial model while
+        // keeping the rational square factor explicit in square_part_expr.
+        integration_poly polynomial_radicand=integration_mul(
+            radicand_numerator,radicand_denominator);
+        if(polynomial_radicand.size()<2 ||
+           polynomial_radicand.size()>degree_budget+1) return false;
+        const numeric_value leading=polynomial_radicand.back();
+        integration_poly monic=polynomial_radicand;
         for(auto &coefficient : monic) coefficient=coefficient/leading;
         integration_poly repeated=integration_gcd_poly(monic,
             integration_derivative_poly(monic));
@@ -22290,7 +22368,7 @@ risch_result exact_context::integrate_elementary_impl(
         integration_poly square_part_squared=integration_mul(square_part,
             square_part);
         integration_poly residual_radicand;
-        if(!integration_divide_poly(radicand_numerator,
+        if(!integration_divide_poly(polynomial_radicand,
                 square_part_squared,residual_radicand)) return false;
         integration_poly expected_residual=squarefree_part;
         for(auto &coefficient : expected_residual)
@@ -22302,7 +22380,8 @@ risch_result exact_context::integrate_elementary_impl(
 
         const exact_expr root=roots[0];
         const exact_expr square_part_expr=integration_poly_expr(*this,
-            square_part,variable);
+            square_part,variable)/integration_poly_expr(*this,
+                radicand_denominator,variable);
         const exact_expr normalized_root=root/square_part_expr;
         exact_expr residual_expression=integration_poly_expr(*this,
             residual_radicand,variable);
@@ -22345,10 +22424,7 @@ risch_result exact_context::integrate_elementary_impl(
                 const numeric_value discriminant=b*b-
                     numeric_value(4)*a*c;
                 numeric_value candidate_x;
-                bool real_point=true;
                 if(a.is_negative()){
-                    real_point=!discriminant.is_negative() &&
-                        !discriminant.is_zero();
                     candidate_x=-b/(numeric_value(2)*a);
                 }else{
                     const numeric_value center=-b/(numeric_value(2)*a);
@@ -22356,24 +22432,21 @@ risch_result exact_context::integrate_elementary_impl(
                         center+(discriminant+numeric_value(1))/
                             (numeric_value(2)*a);
                 }
-                if(real_point){
-                    numeric_value value_at_point=(a*candidate_x+b)*
-                        candidate_x+c;
-                    if(!value_at_point.is_negative()){
-                        point_x=std::move(candidate_x);
-                        if(exact_nth_root(value_at_point,2,point_y))
-                            point_y_expr=value(point_y);
-                        else{
-                            point_y_expr=square_root(value(value_at_point));
-                            point_generator=point_y_expr;
-                            point_modulus={-value(value_at_point),integer(0),
-                                integer(1)};
-                            have_quadratic_point=true;
-                        }
-                        have_rational_point=point_y_expr.operation()==
-                            exact_opcode::value;
-                    }
+                numeric_value value_at_point=(a*candidate_x+b)*
+                    candidate_x+c;
+                point_x=std::move(candidate_x);
+                if(!value_at_point.is_negative() &&
+                   exact_nth_root(value_at_point,2,point_y))
+                    point_y_expr=value(point_y);
+                else{
+                    point_y_expr=square_root(value(value_at_point));
+                    point_generator=point_y_expr;
+                    point_modulus={-value(value_at_point),integer(0),
+                        integer(1)};
+                    have_quadratic_point=true;
                 }
+                have_rational_point=point_y_expr.operation()==
+                    exact_opcode::value;
             }
             if(have_rational_point || have_quadratic_point){
                 exact_expr parameter;
@@ -22416,7 +22489,7 @@ risch_result exact_context::integrate_elementary_impl(
                     parameter=symbol("_risch_normalized_conic_t_"+
                         std::to_string(suffix));
                     if(parameter!=variable &&
-                       !integration_depends_on(expression,parameter)) break;
+                       !integration_depends_on(normalized_expression,parameter)) break;
                 }
                 const exact_expr x0=value(point_x),y0=point_y_expr;
                 exact_expr displacement=(integer(2)*value(a)*x0+value(b)-
@@ -22456,7 +22529,7 @@ risch_result exact_context::integrate_elementary_impl(
                        integration_normalize_rational(y_n,y_d))
                         y_of_parameter=integration_poly_expr(*this,y_n,parameter)/
                             integration_poly_expr(*this,y_d,parameter);
-                    exact_expr transformed=substitute(expression,root,
+                    exact_expr transformed=substitute(normalized_expression,root,
                         y_of_parameter);
                     transformed=substitute(transformed,variable,x_of_parameter)*
                         differentiate(x_of_parameter,parameter);
@@ -22523,7 +22596,8 @@ risch_result exact_context::integrate_elementary_impl(
                                         result.elementary_part=std::move(candidate);
                                         result.remainder=integer(0);
                                         result.conditions.clear();
-                                        if(square_part.size()>1)
+                                        if(square_part.size()>1 ||
+                                           radicand_denominator.size()>1)
                                             result.conditions.push_back(
                                                 square_part_expr);
                                         result.diagnostic.clear();
@@ -22541,9 +22615,9 @@ risch_result exact_context::integrate_elementary_impl(
             parameter=symbol("_risch_hyperelliptic_y_"+
                 std::to_string(suffix));
             if(parameter!=variable &&
-               !integration_depends_on(expression,parameter)) break;
+               !integration_depends_on(normalized_expression,parameter)) break;
         }
-        exact_expr transformed=substitute(expression,root,
+        exact_expr transformed=substitute(normalized_expression,root,
             square_part_expr*parameter);
         integration_expr_poly modulus{-residual_expression,integer(0),
             integer(1)};
@@ -22582,7 +22656,7 @@ risch_result exact_context::integrate_elementary_impl(
         if(!finish_algebraic_quotient(transformed,parameter,modulus,
                 normalized_root,std::move(exact),std::move(residual)))
             return false;
-        if(square_part.size()>1 &&
+        if((square_part.size()>1 || radicand_denominator.size()>1) &&
            result.status!=risch_status::resource_limit &&
            result.status!=risch_status::verification_failed &&
            std::find(result.conditions.begin(),result.conditions.end(),

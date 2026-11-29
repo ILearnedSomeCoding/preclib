@@ -83,6 +83,48 @@ int main(){
         assert(result.remainder == context.integer(0));
     }
 
+    exact_expr rational_quartic_denominator =
+        context.power(x,context.integer(4))+context.integer(1);
+    exact_expr rational_quartic_radicand =
+        context.integer(1)/rational_quartic_denominator;
+    exact_expr rational_quartic_root = context.square_root(
+        rational_quartic_radicand);
+    exact_expr rational_quartic_input = context.differentiate(
+        rational_quartic_root,x);
+    risch_result rational_quartic_result = context.integrate_elementary(
+        rational_quartic_input,x);
+    if(rational_quartic_result.status != risch_status::elementary)
+        std::fprintf(stderr,"rational quartic radical failed: %s\n",
+            rational_quartic_result.diagnostic.c_str());
+    assert(rational_quartic_result.status == risch_status::elementary);
+    assert(rational_quartic_result.remainder == context.integer(0));
+
+    exact_expr rational_square_numerator = context.power(
+        x+context.integer(1),context.integer(2));
+    exact_expr rational_square_radicand = rational_square_numerator/
+        (x*x+context.integer(1));
+    exact_expr rational_square_root = context.square_root(
+        rational_square_radicand);
+    risch_result rational_square_result = context.integrate_elementary(
+        context.differentiate(rational_square_root,x),x);
+    assert(rational_square_result.status == risch_status::elementary);
+    assert(rational_square_result.remainder == context.integer(0));
+
+    exact_expr shared_squarefree = x*x+context.integer(2);
+    exact_expr scaled_radicand = context.power(x*x+context.integer(1),
+        context.integer(2))*shared_squarefree;
+    exact_expr scaled_root = context.square_root(scaled_radicand);
+    exact_expr base_root = context.square_root(shared_squarefree);
+    exact_expr shared_field_input = context.differentiate(
+        scaled_root+base_root,x);
+    risch_result shared_field_result = context.integrate_elementary(
+        shared_field_input,x);
+    if(shared_field_result.status != risch_status::elementary)
+        std::fprintf(stderr,"equivalent radical fields failed: %s\n",
+            shared_field_result.diagnostic.c_str());
+    assert(shared_field_result.status == risch_status::elementary);
+    assert(shared_field_result.remainder == context.integer(0));
+
     exact_expr no_rational_point_quadratic=context.integer(3)*x*x+
         context.integer(3);
     exact_expr no_point_input=context.integer(1)/
@@ -332,6 +374,21 @@ int main(){
             algebraic_point_result.diagnostic.c_str());
     assert(algebraic_point_result.status==risch_status::elementary);
     assert(algebraic_point_result.remainder==context.integer(0));
+
+    exact_expr no_real_square_part=x*x+context.integer(1);
+    exact_expr no_real_radicand=-context.power(no_real_square_part,
+        context.integer(3));
+    exact_expr no_real_normalized_root=context.square_root(no_real_radicand)/
+        no_real_square_part;
+    exact_expr no_real_integrand=(-x*x/no_real_normalized_root-
+        no_real_normalized_root+context.i())/(x*x);
+    risch_result no_real_point_result=context.integrate_elementary(
+        no_real_integrand,x);
+    if(no_real_point_result.status!=risch_status::elementary)
+        std::fprintf(stderr,"complex conic point parameterization failed: %s\n",
+            no_real_point_result.diagnostic.c_str());
+    assert(no_real_point_result.status==risch_status::elementary);
+    assert(no_real_point_result.remainder==context.integer(0));
 
     exact_expr singular_input=context.integer(1)/
         context.square_root(singular_radicand);
