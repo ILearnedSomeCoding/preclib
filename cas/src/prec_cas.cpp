@@ -21554,7 +21554,7 @@ risch_result exact_context::integrate_elementary_impl(
             &a,&b,input_holomorphic);
     };
     if(classify_biquadratic_function_field()) return result;
-    auto classify_positive_quadratic_inverse_sqrt = [&]() -> bool{
+    auto classify_quadratic_radical_polynomial = [&]() -> bool{
         if(expression.reachable_node_count() > options.maximum_nodes) return false;
         std::vector<exact_expr> roots;
         std::unordered_set<uint32_t> seen;
@@ -21570,44 +21570,145 @@ risch_result exact_context::integrate_elementary_impl(
         if(roots.size() != 1) return false;
         const exact_expr radicand=roots[0].operand(0);
         const exact_expr canonical_root=square_root(radicand);
-        if(expression != integer(1)/canonical_root) return false;
+
+        integration_poly cofactor_numerator, cofactor_denominator;
+        exact_expr cofactor_expression=simplify(expression*canonical_root);
+        if(cofactor_expression.reachable_node_count()>options.maximum_nodes ||
+           !integration_parse_rational(cofactor_expression,variable,
+                cofactor_numerator,cofactor_denominator,
+                options.maximum_degree,options.maximum_degree) ||
+           !integration_normalize_rational(cofactor_numerator,
+                cofactor_denominator) || cofactor_denominator.size()!=1 ||
+           cofactor_denominator[0].is_zero()) return false;
+        for(auto &coefficient : cofactor_numerator)
+            coefficient=coefficient/cofactor_denominator[0];
 
         integration_poly numerator, denominator;
         if(!integration_parse_rational(radicand,variable,numerator,
                 denominator,options.maximum_degree,options.maximum_degree) ||
            !integration_normalize_rational(numerator,denominator) ||
-           numerator.size() != 3 || denominator.size() != 1 ||
+           numerator.size() < 2 || numerator.size() > 3 ||
+           denominator.size() != 1 ||
            denominator[0].is_zero()) return false;
         for(auto &coefficient : numerator) coefficient = coefficient/denominator[0];
+        if(numerator.size()==2){
+            // For linear P, D(Q*sqrt(P)) has numerator P*Q'+P'*Q/2;
+            // its leading coefficient solves each polynomial degree directly.
+            const numeric_value slope=numerator[1];
+            if(slope.is_zero() || slope.is_approximate()) return false;
+            integration_poly quotient{numeric_value(0)};
+            integration_poly remainder=cofactor_numerator;
+            const integration_poly half_derivative{
+                slope/numeric_value(2)};
+            while(!integration_zero_poly(remainder)){
+                const size_t degree=remainder.size()-1;
+                const numeric_value degree_value((uint64_t)degree);
+                const numeric_value leading=slope*(degree_value+
+                    numeric_value(1)/numeric_value(2));
+                integration_poly step(degree+1,numeric_value(0));
+                step[degree]=remainder.back()/leading;
+                integration_poly reduction=integration_add(
+                    integration_mul(numerator,integration_derivative_poly(step)),
+                    integration_mul(half_derivative,step));
+                integration_poly next=integration_sub(remainder,reduction);
+                integration_trim(next);
+                if(!integration_zero_poly(next) &&
+                   next.size()>=remainder.size()) return false;
+                quotient=integration_add(quotient,step);
+                remainder=std::move(next);
+            }
+            integration_poly exact_reduction=integration_add(
+                integration_mul(numerator,integration_derivative_poly(quotient)),
+                integration_mul(half_derivative,quotient));
+            if(exact_reduction!=cofactor_numerator) return false;
+            exact_expr candidate=integration_poly_expr(*this,quotient,variable)*
+                canonical_root;
+            if(candidate.reachable_node_count()>options.maximum_nodes) return false;
+            result.status=risch_status::elementary;
+            result.elementary_part=std::move(candidate);
+            result.remainder=integer(0);
+            result.conditions.clear();
+            result.diagnostic.clear();
+            return true;
+        }
         const numeric_value a=numerator[2], b=numerator[1], c=numerator[0];
         const numeric_value discriminant=numeric_value(4)*a*c-b*b;
-        if(a.is_approximate() || discriminant.is_approximate() ||
-           a.is_zero() || discriminant.is_zero()) return false;
-        const bool hyperbolic=!a.is_negative() && !discriminant.is_negative();
-        const bool circular=a.is_negative() && discriminant.is_negative();
-        if(!hyperbolic && !circular) return false;
-
-        // 4*a*P = (2*a*x+b)^2 + discriminant; the conic orientation fixes
-        // which inverse-trig derivative matches the positive square root.
-        integration_poly lhs=numerator;
-        for(auto &coefficient : lhs)
-            coefficient=coefficient*numeric_value(4)*a;
-        integration_poly linear{b,numeric_value(2)*a};
-        integration_poly rhs=integration_mul(linear,linear);
-        if(rhs.empty()) rhs.push_back(numeric_value(0));
-        rhs[0]=rhs[0]+discriminant;
-        if(integration_sub(lhs,rhs)!=integration_poly{numeric_value(0)})
+        if(a.is_approximate() || a.is_zero() || discriminant.is_approximate())
             return false;
 
-        const exact_expr linear_expr=integer(2)*value(a)*variable+value(b);
-        exact_expr candidate;
-        if(hyperbolic){
-            candidate=inverse_hyperbolic_sine(
-                linear_expr/square_root(value(discriminant)))/
-                square_root(value(a));
-        }else{
-            candidate=-asin(linear_expr/square_root(value(-discriminant)))/
-                square_root(value(-a));
+        integration_poly quotient{numeric_value(0)};
+        integration_poly remainder=cofactor_numerator;
+        const integration_poly radicand_derivative=
+            integration_derivative_poly(numerator);
+        integration_poly half_radicand_derivative=radicand_derivative;
+        for(auto &coefficient : half_radicand_derivative)
+            coefficient=coefficient/numeric_value(2);
+        // For quadratic P, the same derivative raises degree by one; cancel
+        // the top term repeatedly until only the inverse-root residue remains.
+        while(remainder.size()>1){
+            const size_t degree=remainder.size()-1;
+            integration_poly step(degree,numeric_value(0));
+            step[degree-1]=remainder.back()/
+                (a*numeric_value((uint64_t)degree));
+            integration_poly reduction=integration_add(
+                integration_mul(numerator,integration_derivative_poly(step)),
+                integration_mul(half_radicand_derivative,step));
+            integration_poly next=integration_sub(remainder,reduction);
+            integration_trim(next);
+            if(next.size()>=remainder.size()) return false;
+            quotient=integration_add(quotient,step);
+            remainder=std::move(next);
+        }
+        integration_poly exact_reduction=integration_add(
+            integration_add(
+                integration_mul(numerator,integration_derivative_poly(quotient)),
+                integration_mul(half_radicand_derivative,quotient)),
+            remainder);
+        if(exact_reduction!=cofactor_numerator) return false;
+
+        exact_expr candidate=integration_poly_expr(*this,quotient,variable)*
+            canonical_root;
+        if(!integration_zero_poly(remainder)){
+            if(discriminant.is_zero()) return false;
+            const bool hyperbolic=!a.is_negative() &&
+                !discriminant.is_negative();
+            const bool circular=a.is_negative() &&
+                discriminant.is_negative();
+            const bool logarithmic=!a.is_negative() &&
+                discriminant.is_negative();
+            if(!hyperbolic && !circular && !logarithmic) return false;
+
+            // 4*a*P = (2*a*x+b)^2 + discriminant. The conic orientation
+            // determines the inverse-function branch for the positive root.
+            integration_poly lhs=numerator;
+            for(auto &coefficient : lhs)
+                coefficient=coefficient*numeric_value(4)*a;
+            integration_poly linear{b,numeric_value(2)*a};
+            integration_poly rhs=integration_mul(linear,linear);
+            if(rhs.empty()) rhs.push_back(numeric_value(0));
+            rhs[0]=rhs[0]+discriminant;
+            if(integration_sub(lhs,rhs)!=integration_poly{numeric_value(0)})
+                return false;
+
+            const exact_expr linear_expr=integer(2)*value(a)*variable+value(b);
+            exact_expr base_primitive;
+            if(hyperbolic){
+                base_primitive=inverse_hyperbolic_sine(
+                    linear_expr/square_root(value(discriminant)))/
+                    square_root(value(a));
+            }else if(circular){
+                base_primitive=-asin(
+                    linear_expr/square_root(value(-discriminant)))/
+                    square_root(value(-a));
+            }else{
+                // A zero of this logarithm's argument would force the nonzero
+                // quadratic discriminant to vanish after squaring.
+                exact_expr logarithm_argument=linear_expr+
+                    integer(2)*square_root(value(a))*canonical_root;
+                base_primitive=natural_logarithm(logarithm_argument)/
+                    square_root(value(a));
+            }
+            candidate=candidate+value(remainder[0])*base_primitive;
         }
         if(candidate.reachable_node_count()>options.maximum_nodes) return false;
         result.status=risch_status::elementary;
@@ -21617,7 +21718,7 @@ risch_result exact_context::integrate_elementary_impl(
         result.diagnostic.clear();
         return true;
     };
-    if(classify_positive_quadratic_inverse_sqrt()) return result;
+    if(classify_quadratic_radical_polynomial()) return result;
     auto classify_rational_quadratic_curve = [&]() -> bool{
         std::vector<exact_expr> roots;
         std::unordered_set<uint32_t> seen;

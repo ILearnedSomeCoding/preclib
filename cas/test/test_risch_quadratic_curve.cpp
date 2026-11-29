@@ -132,6 +132,64 @@ int main(){
     assert(contains_arcsine(contains_arcsine,
         narrow_inverse_root_result.elementary_part));
 
+    exact_expr exterior_root=context.square_root(x*x-context.integer(1));
+    exact_expr exterior_inverse_root=context.integer(1)/exterior_root;
+    risch_result exterior_inverse_root_result=context.integrate_elementary(
+        exterior_inverse_root,x);
+    assert(exterior_inverse_root_result.status==risch_status::elementary);
+    assert(exterior_inverse_root_result.remainder==context.integer(0));
+    auto contains_logarithm = [&](auto &&self,const exact_expr &part) -> bool{
+        if(part.operation()==exact_opcode::natural_logarithm) return true;
+        for(size_t i=0;i<part.operand_count();++i)
+            if(self(self,part.operand(i))) return true;
+        return false;
+    };
+    assert(contains_logarithm(contains_logarithm,
+        exterior_inverse_root_result.elementary_part));
+    assert(exterior_inverse_root_result.elementary_part==
+        context.natural_logarithm(context.integer(2)*exterior_root+
+            context.integer(2)*x));
+    exact_expr exterior_polynomial_input=context.power(x,context.integer(6)) /
+        exterior_root;
+    risch_result exterior_polynomial_result=context.integrate_elementary(
+        exterior_polynomial_input,x);
+    assert(exterior_polynomial_result.status==risch_status::elementary);
+    assert(exterior_polynomial_result.remainder==context.integer(0));
+
+    exact_expr positive_quadratic_root=context.square_root(x*x+
+        context.integer(1));
+    exact_expr positive_polynomial_input=context.power(x,context.integer(6)) /
+        positive_quadratic_root;
+    risch_result positive_polynomial_result=context.integrate_elementary(
+        positive_polynomial_input,x);
+    assert(positive_polynomial_result.status==risch_status::elementary);
+    assert(positive_polynomial_result.remainder==context.integer(0));
+    verify_derivative(positive_polynomial_result.elementary_part,
+        positive_polynomial_input,x*x+context.integer(1));
+    risch_result positive_root_result=context.integrate_elementary(
+        positive_quadratic_root,x);
+    assert(positive_root_result.status==risch_status::elementary);
+    assert(positive_root_result.remainder==context.integer(0));
+    verify_derivative(positive_root_result.elementary_part,
+        positive_quadratic_root,x*x+context.integer(1));
+
+    exact_expr linear_radical=context.square_root(context.integer(3)*x+
+        context.integer(1));
+    exact_expr linear_polynomial_input=context.power(x,context.integer(5)) /
+        linear_radical;
+    risch_result linear_polynomial_result=context.integrate_elementary(
+        linear_polynomial_input,x);
+    assert(linear_polynomial_result.status==risch_status::elementary);
+    assert(linear_polynomial_result.remainder==context.integer(0));
+    verify_derivative(linear_polynomial_result.elementary_part,
+        linear_polynomial_input,context.integer(3)*x+context.integer(1));
+    risch_result linear_root_result=context.integrate_elementary(
+        linear_radical,x);
+    assert(linear_root_result.status==risch_status::elementary);
+    assert(linear_root_result.remainder==context.integer(0));
+    verify_derivative(linear_root_result.elementary_part,linear_radical,
+        context.integer(3)*x+context.integer(1));
+
     exact_expr distant_center=context.integer(100);
     exact_expr distant_curve_radical=(x-distant_center)*(x-distant_center)-
         context.integer(40000);
