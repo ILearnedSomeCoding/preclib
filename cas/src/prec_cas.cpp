@@ -22338,6 +22338,18 @@ risch_result exact_context::integrate_elementary_impl(
                     (power(parameter,integer(2))-value(a));
                 exact_expr x_of_parameter=x0+displacement;
                 exact_expr z_of_parameter=y0+parameter*displacement;
+                integration_poly x_n,x_d,z_n,z_d;
+                if(integration_parse_rational(x_of_parameter,parameter,x_n,x_d,
+                        degree_budget,degree_budget) &&
+                   integration_normalize_rational(x_n,x_d) &&
+                   integration_parse_rational(z_of_parameter,parameter,z_n,z_d,
+                        degree_budget,degree_budget) &&
+                   integration_normalize_rational(z_n,z_d)){
+                    x_of_parameter=integration_poly_expr(*this,x_n,parameter)/
+                        integration_poly_expr(*this,x_d,parameter);
+                    z_of_parameter=integration_poly_expr(*this,z_n,parameter)/
+                        integration_poly_expr(*this,z_d,parameter);
+                }
                 exact_expr curve_error=power(z_of_parameter,integer(2))-
                     (value(a)*power(x_of_parameter,integer(2))+
                      value(b)*x_of_parameter+value(c));
@@ -22348,6 +22360,12 @@ risch_result exact_context::integrate_elementary_impl(
                    integration_zero_poly(curve_error_n)){
                     exact_expr y_of_parameter=substitute(square_part_expr,
                         variable,x_of_parameter)*z_of_parameter;
+                    integration_poly y_n,y_d;
+                    if(integration_parse_rational(y_of_parameter,parameter,y_n,y_d,
+                            degree_budget,degree_budget) &&
+                       integration_normalize_rational(y_n,y_d))
+                        y_of_parameter=integration_poly_expr(*this,y_n,parameter)/
+                            integration_poly_expr(*this,y_d,parameter);
                     exact_expr transformed=substitute(expression,root,
                         y_of_parameter);
                     transformed=substitute(transformed,variable,x_of_parameter)*
@@ -22381,36 +22399,17 @@ risch_result exact_context::integrate_elementary_impl(
                                         (variable-x0);
                                     exact_expr candidate=substitute(
                                         parameter_primitive,parameter,slope);
-                                    exact_expr verification_candidate=candidate;
-                                    std::vector<exact_expr> absolute_logs;
-                                    std::unordered_set<uint32_t> log_seen;
-                                    auto collect_absolute_logs=[&](auto &&self,
-                                            const exact_expr &part)->void{
-                                        if(!log_seen.insert(part.id()).second) return;
-                                        if(part.operation()==exact_opcode::natural_logarithm &&
-                                           part.operand(0).operation()==
-                                               exact_opcode::absolute_value)
-                                            absolute_logs.push_back(part);
-                                        for(size_t i=0;i<part.operand_count();++i)
-                                            self(self,part.operand(i));
-                                    };
-                                    collect_absolute_logs(collect_absolute_logs,
-                                        candidate);
-                                    for(const exact_expr &logarithm:absolute_logs)
-                                        verification_candidate=substitute(
-                                            verification_candidate,logarithm,
-                                            natural_logarithm(
-                                                logarithm.operand(0).operand(0)));
-                                    exact_expr error=substitute(
-                                        differentiate(verification_candidate,variable)-
-                                            expression,root,y_of_parameter);
-                                    error=substitute(error,variable,x_of_parameter);
-                                    error=simplify(expand(error,
-                                        verification_expansion_budget));
+                                    exact_expr inverse_map=substitute(slope,root,
+                                        y_of_parameter);
+                                    inverse_map=substitute(inverse_map,variable,
+                                        x_of_parameter);
+                                    exact_expr inverse_error=inverse_map-parameter;
                                     integration_poly verify_n,verify_d;
-                                    if(candidate.reachable_node_count()<=
+                                    if(inverse_error.reachable_node_count()<=
                                            options.maximum_nodes &&
-                                       integration_parse_rational(error,parameter,
+                                       candidate.reachable_node_count()<=
+                                           options.maximum_nodes &&
+                                       integration_parse_rational(inverse_error,parameter,
                                            verify_n,verify_d,degree_budget,
                                            degree_budget) &&
                                        integration_normalize_rational(verify_n,

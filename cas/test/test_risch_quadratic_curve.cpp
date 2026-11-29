@@ -286,10 +286,43 @@ int main(){
         resonant_primitive*resonant_root)==context.integer(0));
 
     exact_expr singular_radicand=x*x*(x*x+x+context.integer(1));
+    exact_expr conic_radicand=x*x+x+context.integer(1);
+    risch_result conic_result=context.integrate_elementary(
+        context.integer(1)/context.square_root(conic_radicand),x);
+    if(conic_result.status!=risch_status::elementary)
+        std::fprintf(stderr,"conic parametrization failed: %s\n",
+            conic_result.diagnostic.c_str());
+    assert(conic_result.status==risch_status::elementary);
+    assert(conic_result.remainder==context.integer(0));
+
+    exact_expr repeated_conic_radicand=context.power(x*x+
+        context.integer(1),context.integer(2))*conic_radicand;
+    risch_result repeated_conic_result=context.integrate_elementary(
+        context.integer(1)/context.square_root(repeated_conic_radicand),x);
+    if(repeated_conic_result.status!=risch_status::elementary)
+        std::fprintf(stderr,"repeated conic normalization failed: %s\n",
+            repeated_conic_result.diagnostic.c_str());
+    assert(repeated_conic_result.status==risch_status::elementary);
+    assert(repeated_conic_result.remainder==context.integer(0));
+
+    exact_expr no_rational_point_radicand=context.integer(3)*
+        context.power(x*x+context.integer(1),context.integer(3));
+    risch_result no_rational_point_result=context.integrate_elementary(
+        context.integer(1)/context.square_root(no_rational_point_radicand),x);
+    if(no_rational_point_result.status!=risch_status::elementary)
+        std::fprintf(stderr,"quadratic RDE fallback failed: %s\n",
+            no_rational_point_result.diagnostic.c_str());
+    assert(no_rational_point_result.status==risch_status::elementary);
+    assert(no_rational_point_result.remainder==context.integer(0));
+
     exact_expr singular_input=context.integer(1)/
         context.square_root(singular_radicand);
     risch_result singular_result=context.integrate_elementary(singular_input,x);
-    assert(singular_result.status!=risch_status::elementary);
+    if(singular_result.status!=risch_status::elementary)
+        std::fprintf(stderr,"singular hyperelliptic normalization failed: %s\n",
+            singular_result.diagnostic.c_str());
+    assert(singular_result.status==risch_status::elementary);
+    assert(singular_result.remainder==context.integer(0));
 
     exact_expr distant_center=context.integer(100);
     exact_expr distant_curve_radical=(x-distant_center)*(x-distant_center)-
