@@ -212,21 +212,35 @@ int main(){
     exact_expr elliptic_curve=x*x*x-x;
     risch_result elliptic_integral=context.integrate_elementary(
         context.integer(1)/context.square_root(elliptic_curve),x);
-    assert(elliptic_integral.status!=risch_status::elementary);
+    assert(elliptic_integral.status==risch_status::proven_nonelementary);
+    exact_expr elliptic_root=context.square_root(elliptic_curve);
+    exact_expr branch_pole_primitive=context.integer(1)/elliptic_root;
+    exact_expr branch_pole_differential=context.differentiate(
+        branch_pole_primitive,x);
+    risch_result branch_pole_result=context.integrate_elementary(
+        branch_pole_differential,x);
+    assert(branch_pole_result.status==risch_status::elementary);
+    assert(branch_pole_result.remainder==context.integer(0));
+    exact_expr genus_two_curve=context.power(x,context.integer(5))-x;
+    risch_result genus_two_integral=context.integrate_elementary(
+        context.integer(1)/context.square_root(genus_two_curve),x);
+    assert(genus_two_integral.status==risch_status::proven_nonelementary);
 
-    exact_expr mixed_curve_root=context.square_root(elliptic_curve);
-    exact_expr mixed_curve_primitive=context.integer(1)/
-        (x-context.integer(1))+mixed_curve_root/
-        (x-context.integer(2));
-    exact_expr mixed_curve_differential=context.differentiate(
-        mixed_curve_primitive,x);
-    risch_result mixed_curve_result=context.integrate_elementary(
-        mixed_curve_differential,x);
-    if(mixed_curve_result.status!=risch_status::elementary)
-        std::fprintf(stderr,"hyperelliptic mixed primitive failed: %s\n",
-            mixed_curve_result.diagnostic.c_str());
-    assert(mixed_curve_result.status==risch_status::elementary);
-    assert(mixed_curve_result.remainder==context.integer(0));
+    for(const exact_expr &curve : {elliptic_curve,
+            context.power(x,context.integer(4))+x+context.integer(1)}){
+        exact_expr curve_root=context.square_root(curve);
+        exact_expr mixed_curve_primitive=context.integer(1)/
+            (x-context.integer(1))+curve_root/(x-context.integer(2));
+        exact_expr mixed_curve_differential=context.differentiate(
+            mixed_curve_primitive,x);
+        risch_result mixed_curve_result=context.integrate_elementary(
+            mixed_curve_differential,x);
+        if(mixed_curve_result.status!=risch_status::elementary)
+            std::fprintf(stderr,"hyperelliptic mixed primitive failed: %s\n",
+                mixed_curve_result.diagnostic.c_str());
+        assert(mixed_curve_result.status==risch_status::elementary);
+        assert(mixed_curve_result.remainder==context.integer(0));
+    }
 
     exact_expr quartic_curve=context.power(x,context.integer(4))+x+
         context.integer(1);
@@ -270,6 +284,12 @@ int main(){
     assert(resonant_result.remainder==context.integer(0));
     assert(context.simplify(resonant_result.elementary_part-
         resonant_primitive*resonant_root)==context.integer(0));
+
+    exact_expr singular_radicand=x*x*(x*x+x+context.integer(1));
+    exact_expr singular_input=context.integer(1)/
+        context.square_root(singular_radicand);
+    risch_result singular_result=context.integrate_elementary(singular_input,x);
+    assert(singular_result.status!=risch_status::elementary);
 
     exact_expr distant_center=context.integer(100);
     exact_expr distant_curve_radical=(x-distant_center)*(x-distant_center)-
