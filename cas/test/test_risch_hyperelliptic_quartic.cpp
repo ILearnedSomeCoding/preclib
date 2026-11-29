@@ -38,6 +38,60 @@ int main(){
     assert(elliptic.status==risch_status::proven_nonelementary);
     assert(elliptic.remainder!=context.integer(0));
 
+    exact_expr cubic_curve=context.power(x,context.integer(3))-x;
+    exact_expr cubic_root=context.square_root(cubic_curve);
+    exact_expr cubic_holomorphic_integrand=context.integer(1)/cubic_root;
+    risch_result cubic_holomorphic=context.integrate_elementary(
+        cubic_holomorphic_integrand,x);
+    assert(cubic_holomorphic.status==risch_status::proven_nonelementary);
+    assert(cubic_holomorphic.remainder!=context.integer(0));
+    assert(verifies_decomposition(cubic_holomorphic.elementary_part,
+        cubic_holomorphic.remainder,cubic_holomorphic_integrand,cubic_curve,
+        cubic_root));
+
+    exact_expr quintic_curve=context.power(x,context.integer(5))-x;
+    exact_expr quintic_root=context.square_root(quintic_curve);
+    exact_expr quintic_holomorphic_integrand=x/quintic_root;
+    risch_result quintic_holomorphic=context.integrate_elementary(
+        quintic_holomorphic_integrand,x);
+    assert(quintic_holomorphic.status==risch_status::proven_nonelementary);
+    assert(quintic_holomorphic.remainder!=context.integer(0));
+    assert(verifies_decomposition(quintic_holomorphic.elementary_part,
+        quintic_holomorphic.remainder,quintic_holomorphic_integrand,
+        quintic_curve,quintic_root));
+
+    exact_expr quintic_outside_holomorphic_basis=
+        context.power(x,context.integer(2))/quintic_root;
+    risch_result quintic_second_kind=context.integrate_elementary(
+        quintic_outside_holomorphic_basis,x);
+    assert(quintic_second_kind.status==risch_status::proven_nonelementary);
+    assert(quintic_second_kind.remainder!=context.integer(0));
+    assert(verifies_decomposition(quintic_second_kind.elementary_part,
+        quintic_second_kind.remainder,quintic_outside_holomorphic_basis,
+        quintic_curve,quintic_root));
+
+    exact_expr quintic_x4_integrand=context.power(x,context.integer(4))/
+        quintic_root;
+    risch_result quintic_x4=context.integrate_elementary(quintic_x4_integrand,x);
+    assert(quintic_x4.status==risch_status::proven_nonelementary);
+    assert(verifies_decomposition(quintic_x4.elementary_part,
+        quintic_x4.remainder,quintic_x4_integrand,quintic_curve,quintic_root));
+
+    exact_expr quintic_exact_integrand=context.differentiate(quintic_root,x);
+    risch_result quintic_exact=context.integrate_elementary(
+        quintic_exact_integrand,x);
+    assert(quintic_exact.status==risch_status::elementary);
+    assert(quintic_exact.remainder==context.integer(0));
+    assert(quintic_exact.elementary_part.operation()==exact_opcode::square_root);
+    exact_expr root_identity=quintic_exact.elementary_part.operand(0)-quintic_curve;
+    assert(integration_normalize_expr_coefficient(context,root_identity,x,64));
+    assert(root_identity==context.integer(0));
+    exact_expr normalized_quintic_exact_integrand=context.substitute(
+        quintic_exact_integrand,quintic_root,quintic_exact.elementary_part);
+    assert(verifies_derivative(quintic_exact.elementary_part,
+        normalized_quintic_exact_integrand,quintic_curve,
+        quintic_exact.elementary_part));
+
     exact_expr second_kind_integrand=context.power(x,context.integer(2))/root;
     risch_result second_kind=context.integrate_elementary(
         second_kind_integrand,x);

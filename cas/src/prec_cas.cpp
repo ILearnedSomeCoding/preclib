@@ -9262,6 +9262,98 @@ static bool integration_hyperelliptic_holomorphic_certificate(
     return coefficient.size() <= genus;
 }
 
+// For an odd-degree square-free curve y^2=P(x), a polynomial differential
+// R(x)dx/y has no finite poles or residues. If it had an elementary
+// primitive, Liouville's theorem reduces it to an exact differential: a
+// zero-residue sum of logarithmic derivatives on a complete curve is zero.
+// Pole orders at the unique point at infinity give a complete finite basis
+// for the possible exact primitive F=B(x)y+constant.
+static bool integration_odd_hyperelliptic_no_elementary_certificate(
+    exact_context &context, const integration_expr_poly &residual,
+    const integration_expr_poly &modulus, const exact_expr &variable,
+    const risch_options &options){
+    if(modulus.size()!=3 || residual.size()<2 ||
+       residual[0]!=context.integer(0)) return false;
+    for(size_t i=2;i<residual.size();++i)
+        if(residual[i]!=context.integer(0)) return false;
+
+    exact_expr middle=modulus[1],leading=modulus[2];
+    if(!integration_normalize_expr_coefficient(context,middle,variable,
+            options.maximum_degree) || middle!=context.integer(0) ||
+       !integration_normalize_expr_coefficient(context,leading,variable,
+            options.maximum_degree) || leading==context.integer(0)) return false;
+
+    integration_poly p,pd;
+    if(!integration_parse_rational(-modulus[0]/leading,variable,p,pd,
+            options.maximum_degree,options.maximum_degree) ||
+       !integration_normalize_rational(p,pd) || pd.size()!=1 ||
+       p.size()<4 || p.size()-1>options.maximum_degree ||
+       ((p.size()-1)&1)==0 ||
+       integration_gcd_poly(p,integration_derivative_poly(p)).size()!=1)
+        return false;
+
+    integration_poly numerator,denominator,r;
+    if(!integration_parse_rational(residual[1],variable,numerator,denominator,
+            options.maximum_degree,options.maximum_degree) ||
+       !integration_normalize_rational(numerator,denominator) ||
+       !integration_divide_poly(integration_mul(numerator,p),denominator,r) ||
+       integration_zero_poly(r)) return false;
+
+    const size_t degree_p=p.size()-1;
+    const size_t degree_r=r.size()-1;
+    if(degree_r>options.maximum_degree) return false;
+    if(degree_r>(SIZE_MAX-3)/2) return false;
+    const size_t doubled_degree=2*degree_r+3;
+    if(doubled_degree<degree_p) return false;
+    const size_t pole_order=doubled_degree-degree_p;
+    if(pole_order<2) return false;
+    const size_t primitive_pole_order=pole_order-1;
+    size_t maximum_b_degree=0;
+    bool has_b_terms=primitive_pole_order>=degree_p;
+    if(has_b_terms)
+        maximum_b_degree=(primitive_pole_order-degree_p)/2;
+    if(has_b_terms && maximum_b_degree>=options.maximum_degree)
+        return false;
+    const size_t columns=has_b_terms ? maximum_b_degree+1 : 0;
+    if(columns>options.maximum_matrix_entries ||
+       columns==SIZE_MAX) return false;
+    if(columns==0) return true;
+    if(maximum_b_degree>(size_t)INT64_MAX) return false;
+
+    std::vector<integration_poly> exact_basis;
+    exact_basis.reserve(columns);
+    for(size_t j=0;j<columns;++j){
+        integration_poly b(j+1,numeric_value(0));
+        b[j]=numeric_value(1);
+        integration_poly image=integration_mul(b,
+            integration_derivative_poly(p));
+        for(auto &coefficient:image)
+            coefficient=coefficient/numeric_value(2);
+        if(j){
+            integration_poly derivative_b(j,numeric_value(0));
+            derivative_b[j-1]=numeric_value((int64_t)j);
+            image=integration_add(image,integration_mul(derivative_b,p));
+        }
+        integration_trim(image);
+        exact_basis.push_back(std::move(image));
+    }
+    size_t rows=r.size();
+    for(const integration_poly &basis : exact_basis)
+        rows=std::max(rows,basis.size());
+    if(columns+1==0 || rows>options.maximum_matrix_entries/(columns+1))
+        return false;
+    std::vector<std::vector<numeric_value>> matrix(rows,
+        std::vector<numeric_value>(columns+1,numeric_value(0)));
+    for(size_t column=0;column<columns;++column)
+        for(size_t row=0;row<exact_basis[column].size();++row)
+            matrix[row][column]=exact_basis[column][row];
+    for(size_t row=0;row<r.size();++row)
+        matrix[row][columns]=r[row];
+
+    std::vector<numeric_value> solution;
+    return !integration_solve_linear(matrix,columns,solution);
+}
+
 // Shift a smooth quartic to depressed form and certify its residue-free
 // constant/quadratic differential coordinates. A log-derivative combination
 // with all residues zero vanishes: relations among principal divisors are
@@ -21009,6 +21101,8 @@ risch_result exact_context::integrate_elementary_impl(
             (input_holomorphic ||
              integration_hyperelliptic_holomorphic_certificate(*this,residual,
                 modulus,variable,options) ||
+             integration_odd_hyperelliptic_no_elementary_certificate(*this,
+                residual,modulus,variable,options) ||
              integration_quartic_second_kind_certificate(*this,
                 residual,modulus,variable,options) ||
              (biquad_a && biquad_b &&
@@ -21359,7 +21453,12 @@ risch_result exact_context::integrate_elementary_impl(
             result.diagnostic = "algebraic exact reduction budget exceeded";
             return true;
         }
-        if(reduced != integration_parametric_rde_status::solved) return false;
+        if(reduced == integration_parametric_rde_status::verification_failed)
+            return false;
+        if(reduced == integration_parametric_rde_status::unsupported){
+            exact.assign(rank,integer(0));
+            residual = input;
+        }
         exact_expr root = rank == 2 ? square_root(radicand) :
             power(radicand, value(numeric_value(1)/numeric_value(rank)));
         root = root/generator_scale;
