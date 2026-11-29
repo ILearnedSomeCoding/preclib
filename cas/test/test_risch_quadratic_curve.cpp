@@ -190,6 +190,87 @@ int main(){
     verify_derivative(linear_root_result.elementary_part,linear_radical,
         context.integer(3)*x+context.integer(1));
 
+    for(const exact_expr &curve : {
+            x*x*x-x,
+            context.power(x,context.integer(4))+x+context.integer(1)}){
+        exact_expr polynomial=context.power(x,context.integer(3))-
+            context.integer(2)*x+context.integer(1);
+        exact_expr root_on_curve=context.square_root(curve);
+        exact_expr exact_differential=(curve*context.differentiate(polynomial,x)+
+            context.differentiate(curve,x)*polynomial/context.integer(2))/
+            root_on_curve;
+        risch_result exact_curve_result=context.integrate_elementary(
+            exact_differential,x);
+        if(exact_curve_result.status!=risch_status::elementary)
+            std::fprintf(stderr,"exact algebraic differential failed: %s\n",
+                exact_curve_result.diagnostic.c_str());
+        assert(exact_curve_result.status==risch_status::elementary);
+        assert(exact_curve_result.remainder==context.integer(0));
+        assert(exact_curve_result.elementary_part==
+            polynomial*root_on_curve);
+    }
+    exact_expr elliptic_curve=x*x*x-x;
+    risch_result elliptic_integral=context.integrate_elementary(
+        context.integer(1)/context.square_root(elliptic_curve),x);
+    assert(elliptic_integral.status!=risch_status::elementary);
+
+    exact_expr mixed_curve_root=context.square_root(elliptic_curve);
+    exact_expr mixed_curve_primitive=context.integer(1)/
+        (x-context.integer(1))+mixed_curve_root/
+        (x-context.integer(2));
+    exact_expr mixed_curve_differential=context.differentiate(
+        mixed_curve_primitive,x);
+    risch_result mixed_curve_result=context.integrate_elementary(
+        mixed_curve_differential,x);
+    if(mixed_curve_result.status!=risch_status::elementary)
+        std::fprintf(stderr,"hyperelliptic mixed primitive failed: %s\n",
+            mixed_curve_result.diagnostic.c_str());
+    assert(mixed_curve_result.status==risch_status::elementary);
+    assert(mixed_curve_result.remainder==context.integer(0));
+
+    exact_expr quartic_curve=context.power(x,context.integer(4))+x+
+        context.integer(1);
+    exact_expr quartic_root=context.square_root(quartic_curve);
+    exact_expr rational_curve_primitive=context.integer(1)/(x-context.integer(1));
+    exact_expr rational_curve_differential=(quartic_curve*
+        context.differentiate(rational_curve_primitive,x)+
+        context.differentiate(quartic_curve,x)*rational_curve_primitive/
+            context.integer(2))/quartic_root;
+    risch_result rational_curve_result=context.integrate_elementary(
+        rational_curve_differential,x);
+    if(rational_curve_result.status!=risch_status::elementary)
+        std::fprintf(stderr,"rational algebraic differential failed: %s\n",
+            rational_curve_result.diagnostic.c_str());
+    assert(rational_curve_result.status==risch_status::elementary);
+    assert(rational_curve_result.remainder==context.integer(0));
+    assert(context.simplify(rational_curve_result.elementary_part-
+        rational_curve_primitive*quartic_root)==context.integer(0));
+    risch_options limited_options;
+    limited_options.maximum_matrix_entries=1;
+    risch_result limited_result=context.integrate_elementary(
+        rational_curve_differential,x,limited_options);
+    assert(limited_result.status==risch_status::resource_limit);
+    assert(limited_result.remainder==rational_curve_differential);
+
+    exact_expr resonant_curve=context.power(x,context.integer(4))+
+        context.integer(1);
+    exact_expr resonant_root=context.square_root(resonant_curve);
+    exact_expr resonant_primitive=context.integer(1)/context.power(x,
+        context.integer(2));
+    exact_expr resonant_differential=(resonant_curve*
+        context.differentiate(resonant_primitive,x)+
+        context.differentiate(resonant_curve,x)*resonant_primitive/
+            context.integer(2))/resonant_root;
+    risch_result resonant_result=context.integrate_elementary(
+        resonant_differential,x);
+    if(resonant_result.status!=risch_status::elementary)
+        std::fprintf(stderr,"resonant algebraic differential failed: %s\n",
+            resonant_result.diagnostic.c_str());
+    assert(resonant_result.status==risch_status::elementary);
+    assert(resonant_result.remainder==context.integer(0));
+    assert(context.simplify(resonant_result.elementary_part-
+        resonant_primitive*resonant_root)==context.integer(0));
+
     exact_expr distant_center=context.integer(100);
     exact_expr distant_curve_radical=(x-distant_center)*(x-distant_center)-
         context.integer(40000);

@@ -21578,19 +21578,126 @@ risch_result exact_context::integrate_elementary_impl(
                 cofactor_numerator,cofactor_denominator,
                 options.maximum_degree,options.maximum_degree) ||
            !integration_normalize_rational(cofactor_numerator,
-                cofactor_denominator) || cofactor_denominator.size()!=1 ||
-           cofactor_denominator[0].is_zero()) return false;
-        for(auto &coefficient : cofactor_numerator)
-            coefficient=coefficient/cofactor_denominator[0];
+                cofactor_denominator) || integration_zero_poly(cofactor_denominator))
+            return false;
 
         integration_poly numerator, denominator;
         if(!integration_parse_rational(radicand,variable,numerator,
                 denominator,options.maximum_degree,options.maximum_degree) ||
            !integration_normalize_rational(numerator,denominator) ||
-           numerator.size() < 2 || numerator.size() > 3 ||
-           denominator.size() != 1 ||
-           denominator[0].is_zero()) return false;
+           numerator.size() < 2 ||
+           denominator.size() != 1 || denominator[0].is_zero()) return false;
         for(auto &coefficient : numerator) coefficient = coefficient/denominator[0];
+        if(cofactor_denominator.size()>1){
+            // Solve D((U/S)*sqrt(P))=R/(S*sqrt(P)) over Q(x), where S is
+            // the cofactor denominator. This is a finite exact linear system.
+            auto budget_exhausted=[&](const char *diagnostic){
+                result.status=risch_status::resource_limit;
+                result.elementary_part=integer(0);
+                result.remainder=expression;
+                result.conditions.clear();
+                result.diagnostic=diagnostic;
+                return true;
+            };
+            if(numerator.size()<3 || integration_zero_poly(cofactor_numerator))
+                return false;
+            const size_t pdegree=numerator.size()-1;
+            const size_t rdegree=cofactor_numerator.size()-1;
+            const size_t sdegree=cofactor_denominator.size()-1;
+            bool has_degree_bound=false;
+            size_t udegree=0;
+            if(rdegree>=pdegree-1){
+                udegree=rdegree-pdegree+1;
+                has_degree_bound=true;
+            }
+            // When deg(P) is even, Q may have growth -deg(P)/2 at infinity;
+            // the leading term of P*Q' + P'*Q/2 then cancels. Include this
+            // resonant degree as a second exact bound for U=Q*S.
+            if((pdegree&1)==0 && sdegree>=pdegree/2){
+                const size_t resonant_bound=sdegree-pdegree/2;
+                if(!has_degree_bound || resonant_bound>udegree)
+                    udegree=resonant_bound;
+                has_degree_bound=true;
+            }
+            if(!has_degree_bound) return false;
+            if(udegree>options.maximum_degree || udegree==SIZE_MAX)
+                return budget_exhausted(
+                    "algebraic differential RDE degree budget exceeded");
+            const size_t columns=udegree+1;
+            if(columns>options.maximum_matrix_entries ||
+               columns==SIZE_MAX)
+                return budget_exhausted(
+                    "algebraic differential RDE matrix budget exceeded");
+            const integration_poly denominator_derivative=
+                integration_derivative_poly(cofactor_denominator);
+            integration_poly half_p_derivative=integration_derivative_poly(numerator);
+            for(auto &coefficient : half_p_derivative)
+                coefficient=coefficient/numeric_value(2);
+            const integration_poly target=integration_mul(
+                cofactor_numerator,cofactor_denominator);
+            if(target.size()-1>options.maximum_degree)
+                return budget_exhausted(
+                    "algebraic differential RDE polynomial degree budget exceeded");
+            std::vector<integration_poly> operator_columns;
+            operator_columns.reserve(columns);
+            size_t rows=target.size();
+            for(size_t j=0;j<columns;++j){
+                integration_poly monomial(j+1,numeric_value(0));
+                monomial[j]=numeric_value(1);
+                integration_poly us=integration_mul(monomial,cofactor_denominator);
+                integration_poly uds=integration_sub(
+                    integration_mul(integration_derivative_poly(monomial),
+                        cofactor_denominator),
+                    integration_mul(monomial,denominator_derivative));
+                integration_poly column=integration_add(
+                    integration_mul(numerator,uds),
+                    integration_mul(half_p_derivative,us));
+                if(column.size()-1>options.maximum_degree)
+                    return budget_exhausted(
+                        "algebraic differential RDE polynomial degree budget exceeded");
+                rows=std::max(rows,column.size());
+                operator_columns.push_back(std::move(column));
+            }
+            if(rows>options.maximum_matrix_entries/(columns+1))
+                return budget_exhausted(
+                    "algebraic differential RDE matrix entry budget exceeded");
+            std::vector<std::vector<numeric_value>> matrix(
+                rows,std::vector<numeric_value>(columns+1,numeric_value(0)));
+            for(size_t row=0;row<rows;++row){
+                if(row<target.size()) matrix[row][columns]=target[row];
+                for(size_t column=0;column<columns;++column)
+                    if(row<operator_columns[column].size())
+                        matrix[row][column]=operator_columns[column][row];
+            }
+            std::vector<numeric_value> solution;
+            std::vector<std::vector<numeric_value>> kernel;
+            if(!integration_solve_linear(matrix,columns,solution,&kernel)) return false;
+            integration_poly quotient(solution.begin(),solution.end());
+            integration_trim(quotient);
+            integration_poly us=integration_mul(quotient,cofactor_denominator);
+            integration_poly uds=integration_sub(
+                integration_mul(integration_derivative_poly(quotient),
+                    cofactor_denominator),
+                integration_mul(quotient,denominator_derivative));
+            integration_poly certificate=integration_add(
+                integration_mul(numerator,uds),
+                integration_mul(half_p_derivative,us));
+            if(certificate!=target) return false;
+            exact_expr q=integration_poly_expr(*this,quotient,variable)/
+                integration_poly_expr(*this,cofactor_denominator,variable);
+            exact_expr candidate=q*canonical_root;
+            if(candidate.reachable_node_count()>options.maximum_nodes)
+                return budget_exhausted(
+                    "algebraic differential RDE result node budget exceeded");
+            result.status=risch_status::elementary;
+            result.elementary_part=std::move(candidate);
+            result.remainder=integer(0);
+            result.conditions.clear();
+            result.diagnostic.clear();
+            return true;
+        }
+        for(auto &coefficient : cofactor_numerator)
+            coefficient=coefficient/cofactor_denominator[0];
         if(numerator.size()==2){
             // For linear P, D(Q*sqrt(P)) has numerator P*Q'+P'*Q/2;
             // its leading coefficient solves each polynomial degree directly.
@@ -21607,6 +21714,52 @@ risch_result exact_context::integrate_elementary_impl(
                     numeric_value(1)/numeric_value(2));
                 integration_poly step(degree+1,numeric_value(0));
                 step[degree]=remainder.back()/leading;
+                integration_poly reduction=integration_add(
+                    integration_mul(numerator,integration_derivative_poly(step)),
+                    integration_mul(half_derivative,step));
+                integration_poly next=integration_sub(remainder,reduction);
+                integration_trim(next);
+                if(!integration_zero_poly(next) &&
+                   next.size()>=remainder.size()) return false;
+                quotient=integration_add(quotient,step);
+                remainder=std::move(next);
+            }
+            integration_poly exact_reduction=integration_add(
+                integration_mul(numerator,integration_derivative_poly(quotient)),
+                integration_mul(half_derivative,quotient));
+            if(exact_reduction!=cofactor_numerator) return false;
+            exact_expr candidate=integration_poly_expr(*this,quotient,variable)*
+                canonical_root;
+            if(candidate.reachable_node_count()>options.maximum_nodes) return false;
+            result.status=risch_status::elementary;
+            result.elementary_part=std::move(candidate);
+            result.remainder=integer(0);
+            result.conditions.clear();
+            result.diagnostic.clear();
+            return true;
+        }
+        if(numerator.size()>3){
+            // On y^2=P(x), exact polynomial differentials reduce by
+            // D(Q*y)=(P*Q' + P'*Q/2)/y.  This proves the exact part without
+            // attempting to decide whether a nonzero remainder is elementary.
+            const size_t radicand_degree=numerator.size()-1;
+            const numeric_value leading=numerator.back();
+            integration_poly quotient{numeric_value(0)};
+            integration_poly remainder=cofactor_numerator;
+            integration_poly half_derivative=
+                integration_derivative_poly(numerator);
+            for(auto &coefficient : half_derivative)
+                coefficient=coefficient/numeric_value(2);
+            while(!integration_zero_poly(remainder)){
+                if(remainder.size()<radicand_degree) return false;
+                const size_t degree=remainder.size()-1;
+                const size_t qdegree=degree-radicand_degree+1;
+                const numeric_value factor=leading*(
+                    numeric_value((uint64_t)(2*qdegree+radicand_degree))/
+                    numeric_value(2));
+                if(factor.is_zero() || factor.is_approximate()) return false;
+                integration_poly step(qdegree+1,numeric_value(0));
+                step[qdegree]=remainder.back()/factor;
                 integration_poly reduction=integration_add(
                     integration_mul(numerator,integration_derivative_poly(step)),
                     integration_mul(half_derivative,step));
@@ -22069,6 +22222,69 @@ risch_result exact_context::integrate_elementary_impl(
             std::move(exact),std::move(residual));
     };
     if(classify_binomial_algebraic_field()) return result;
+    auto classify_single_hyperelliptic_function_field = [&]() -> bool{
+        std::vector<exact_expr> roots;
+        std::unordered_set<uint32_t> seen;
+        auto collect = [&](auto &&self,const exact_expr &part) -> void{
+            if(!seen.insert(part.id()).second) return;
+            if(part.operation()==exact_opcode::square_root &&
+               integration_depends_on(part.operand(0),variable))
+                roots.push_back(part);
+            for(size_t i=0;i<part.operand_count();++i)
+                self(self,part.operand(i));
+        };
+        collect(collect,expression);
+        if(roots.size()!=1) return false;
+        const exact_expr radicand=roots[0].operand(0);
+        integration_poly radicand_numerator,radicand_denominator;
+        if(!integration_parse_rational(radicand,variable,radicand_numerator,
+                radicand_denominator,degree_budget,degree_budget) ||
+           !integration_normalize_rational(radicand_numerator,
+                radicand_denominator) || radicand_numerator.size()<2 ||
+           radicand_denominator.size()!=1 ||
+           integration_zero_poly(radicand_numerator)) return false;
+        integration_poly polynomial_square_root;
+        if(integration_polynomial_part_square_root(radicand_numerator,
+                polynomial_square_root)) return false;
+
+        const exact_expr root=square_root(radicand);
+        integration_expr_poly modulus{-radicand,integer(0),integer(1)};
+        integration_expr_poly input,dz;
+        if(!integration_parse_algebraic_quotient(*this,expression,root,
+                modulus,variable,options,input) ||
+           !integration_algebraic_implicit_derivation(*this,modulus,variable,
+                options,dz)) return false;
+
+        const size_t rank=modulus.size()-1;
+        integration_expr_poly exact(rank,integer(0));
+        integration_expr_poly residual=input;
+        std::vector<integration_expr_poly> homogeneous;
+        integration_expr_poly solution;
+        auto searched=integration_algebraic_rde_ansatz(*this,modulus,
+            {integer(0)},input,integration_poly{numeric_value(1)},
+            degree_budget,variable,options,solution,homogeneous);
+        if(searched==integration_parametric_rde_status::resource_limit){
+            result.status=risch_status::resource_limit;
+            result.elementary_part=integer(0);
+            result.remainder=expression;
+            result.diagnostic="hyperelliptic algebraic RDE budget exceeded";
+            return true;
+        }
+        if(searched==integration_parametric_rde_status::verification_failed){
+            result.status=risch_status::verification_failed;
+            result.elementary_part=integer(0);
+            result.remainder=expression;
+            result.diagnostic="hyperelliptic algebraic RDE certificate failed";
+            return true;
+        }
+        if(searched==integration_parametric_rde_status::solved){
+            exact=std::move(solution);
+            residual.assign(rank,integer(0));
+        }
+        return finish_algebraic_quotient(expression,root,modulus,root,
+            std::move(exact),std::move(residual));
+    };
+    if(classify_single_hyperelliptic_function_field()) return result;
     auto classify_linear_exponential_rational = [&]() -> bool{
         std::vector<exact_expr> generators;
         std::unordered_set<uint32_t> seen;
