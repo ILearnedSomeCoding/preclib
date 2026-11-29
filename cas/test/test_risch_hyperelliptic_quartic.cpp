@@ -18,6 +18,23 @@ int main(){
             -curve_radicand,context.integer(0),context.integer(1)};
         exact_expr error=context.differentiate(primitive,x)+remainder-integrand;
         error=context.substitute(error,curve_root,y);
+        std::vector<exact_expr> roots;
+        std::unordered_set<uint32_t> seen;
+        auto collect_roots=[&](auto &&self,const exact_expr &part)->void{
+            if(!seen.insert(part.id()).second) return;
+            if(part.operation()==exact_opcode::square_root)
+                roots.push_back(part);
+            for(size_t i=0;i<part.operand_count();++i)
+                self(self,part.operand(i));
+        };
+        collect_roots(collect_roots,error);
+        for(const exact_expr &candidate_root : roots){
+            exact_expr identity=candidate_root.operand(0)-curve_radicand;
+            if(integration_normalize_expr_coefficient(context,identity,x,64) &&
+               identity==context.integer(0))
+                error=context.substitute(error,candidate_root,y);
+        }
+        error=error*y;
         integration_expr_poly reduced;
         if(!integration_parse_algebraic_quotient(context,error,y,modulus,x,
                 risch_options(),reduced)) return false;
@@ -91,6 +108,93 @@ int main(){
     assert(verifies_derivative(quintic_exact.elementary_part,
         normalized_quintic_exact_integrand,quintic_curve,
         quintic_exact.elementary_part));
+
+    exact_expr septic_curve=context.power(x,context.integer(7))-x;
+    exact_expr septic_root=context.square_root(septic_curve);
+    exact_expr septic_nonexact_integrand=context.power(x,context.integer(7))/
+        septic_root;
+    risch_result septic_nonexact=context.integrate_elementary(
+        septic_nonexact_integrand,x);
+    assert(septic_nonexact.status==risch_status::proven_nonelementary);
+    exact_expr canonical_septic_root=context.integer(0);
+    auto find_septic_root=[&](auto &&self,const exact_expr &part)->void{
+        if(canonical_septic_root!=context.integer(0)) return;
+        if(part.operation()==exact_opcode::square_root){
+            canonical_septic_root=part;
+            return;
+        }
+        for(size_t i=0;i<part.operand_count() &&
+                canonical_septic_root==context.integer(0);++i)
+            self(self,part.operand(i));
+    };
+    find_septic_root(find_septic_root,septic_nonexact.remainder);
+    assert(canonical_septic_root!=context.integer(0));
+    assert(canonical_septic_root.operation()==exact_opcode::square_root);
+    exact_expr septic_root_identity=canonical_septic_root.operand(0)-septic_curve;
+    assert(integration_normalize_expr_coefficient(context,septic_root_identity,x,64));
+    assert(septic_root_identity==context.integer(0));
+    exact_expr normalized_septic_integrand=context.substitute(
+        septic_nonexact_integrand,septic_root,canonical_septic_root);
+    assert(verifies_decomposition(septic_nonexact.elementary_part,
+        septic_nonexact.remainder,normalized_septic_integrand,septic_curve,
+        canonical_septic_root));
+
+    exact_expr septic_radicand_derivative=context.differentiate(septic_curve,x);
+    exact_expr septic_exact_numerator=septic_curve+x*
+        septic_radicand_derivative/context.integer(2);
+    integration_expr_poly septic_modulus{
+        -septic_curve,context.integer(0),context.integer(1)};
+    integration_expr_poly septic_exact_residual{context.integer(0),
+        septic_exact_numerator/septic_curve};
+    assert(!integration_hyperelliptic_polynomial_no_elementary_certificate(context,
+        septic_exact_residual,septic_modulus,x,risch_options()));
+
+    exact_expr septic_exact_primitive=x*septic_root;
+    exact_expr septic_exact_integrand=context.differentiate(
+        septic_exact_primitive,x);
+    risch_result septic_exact=context.integrate_elementary(
+        septic_exact_integrand,x);
+    assert(septic_exact.status==risch_status::elementary);
+    assert(septic_exact.remainder==context.integer(0));
+    assert(verifies_decomposition(septic_exact.elementary_part,
+        septic_exact.remainder,septic_exact_integrand,septic_curve,
+        septic_root));
+
+    exact_expr sextic_curve=context.power(x,context.integer(6))+x+
+        context.integer(1);
+    exact_expr sextic_root=context.square_root(sextic_curve);
+    exact_expr sextic_second_kind_integrand=context.power(x,context.integer(3)) /
+        sextic_root;
+    risch_result sextic_second_kind=context.integrate_elementary(
+        sextic_second_kind_integrand,x);
+    assert(sextic_second_kind.status==risch_status::proven_nonelementary);
+    assert(verifies_decomposition(sextic_second_kind.elementary_part,
+        sextic_second_kind.remainder,sextic_second_kind_integrand,sextic_curve,
+        sextic_root));
+
+    exact_expr sextic_exact_integrand=context.differentiate(sextic_root,x);
+    risch_result sextic_exact=context.integrate_elementary(
+        sextic_exact_integrand,x);
+    assert(sextic_exact.status==risch_status::elementary);
+    assert(sextic_exact.remainder==context.integer(0));
+    assert(verifies_decomposition(sextic_exact.elementary_part,
+        sextic_exact.remainder,sextic_exact_integrand,sextic_curve,sextic_root));
+
+    exact_expr residue_curve=context.power(x,context.integer(6))+
+        context.power(x,context.integer(5))+context.integer(1);
+    integration_expr_poly residue_modulus{ -residue_curve,context.integer(0),
+        context.integer(1)};
+    exact_expr zero_residue_numerator=context.power(x,context.integer(4))-
+        context.power(x,context.integer(2))*context.value(numeric_value(3)/
+            numeric_value(8));
+    integration_expr_poly zero_residue_input{context.integer(0),
+        zero_residue_numerator/residue_curve};
+    assert(integration_hyperelliptic_polynomial_no_elementary_certificate(
+        context,zero_residue_input,residue_modulus,x,risch_options()));
+    integration_expr_poly nonzero_residue_input{context.integer(0),
+        context.power(x,context.integer(4))/residue_curve};
+    assert(!integration_hyperelliptic_polynomial_no_elementary_certificate(
+        context,nonzero_residue_input,residue_modulus,x,risch_options()));
 
     exact_expr second_kind_integrand=context.power(x,context.integer(2))/root;
     risch_result second_kind=context.integrate_elementary(

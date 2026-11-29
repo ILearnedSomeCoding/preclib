@@ -9262,13 +9262,10 @@ static bool integration_hyperelliptic_holomorphic_certificate(
     return coefficient.size() <= genus;
 }
 
-// For an odd-degree square-free curve y^2=P(x), a polynomial differential
-// R(x)dx/y has no finite poles or residues. If it had an elementary
-// primitive, Liouville's theorem reduces it to an exact differential: a
-// zero-residue sum of logarithmic derivatives on a complete curve is zero.
-// Pole orders at the unique point at infinity give a complete finite basis
-// for the possible exact primitive F=B(x)y+constant.
-static bool integration_odd_hyperelliptic_no_elementary_certificate(
+// For square-free y^2=P(x), a residue-free polynomial differential R dx/y
+// can only have an elementary primitive if it is exact. Pole orders bound
+// the possible primitive to B(x)y+constant; solve that finite exact system.
+static bool integration_hyperelliptic_polynomial_no_elementary_certificate(
     exact_context &context, const integration_expr_poly &residual,
     const integration_expr_poly &modulus, const exact_expr &variable,
     const risch_options &options){
@@ -9288,7 +9285,6 @@ static bool integration_odd_hyperelliptic_no_elementary_certificate(
             options.maximum_degree,options.maximum_degree) ||
        !integration_normalize_rational(p,pd) || pd.size()!=1 ||
        p.size()<4 || p.size()-1>options.maximum_degree ||
-       ((p.size()-1)&1)==0 ||
        integration_gcd_poly(p,integration_derivative_poly(p)).size()!=1)
         return false;
 
@@ -9302,16 +9298,53 @@ static bool integration_odd_hyperelliptic_no_elementary_certificate(
     const size_t degree_p=p.size()-1;
     const size_t degree_r=r.size()-1;
     if(degree_r>options.maximum_degree) return false;
-    if(degree_r>(SIZE_MAX-3)/2) return false;
-    const size_t doubled_degree=2*degree_r+3;
-    if(doubled_degree<degree_p) return false;
-    const size_t pole_order=doubled_degree-degree_p;
+    size_t pole_order=0;
+    if(degree_p&1){
+        if(degree_r>(SIZE_MAX-3)/2) return false;
+        const size_t doubled_degree=2*degree_r+3;
+        if(doubled_degree<degree_p) return false;
+        pole_order=doubled_degree-degree_p;
+    }else{
+        const size_t genus=(degree_p-2)/2;
+        if(degree_r<genus) return false;
+        const size_t residue_order=degree_r-genus;
+        if(residue_order==SIZE_MAX ||
+           residue_order+1>options.maximum_matrix_entries ||
+           (residue_order &&
+            residue_order>options.maximum_matrix_entries/residue_order) ||
+           residue_order>(size_t)INT64_MAX/2) return false;
+        std::vector<numeric_value> inverse_sqrt(residue_order+1,
+            numeric_value(0));
+        inverse_sqrt[0]=numeric_value(1);
+        for(size_t n=1;n<=residue_order;++n){
+            numeric_value sum(0);
+            const size_t max_k=std::min(n,degree_p);
+            for(size_t k=1;k<=max_k;++k){
+                const numeric_value q=p[degree_p-k]/p[degree_p];
+                const size_t factor=2*n-k;
+                sum=sum+q*inverse_sqrt[n-k]*
+                    numeric_value((int64_t)factor);
+            }
+            inverse_sqrt[n]=numeric_value(0)-sum/
+                numeric_value((int64_t)(2*n));
+        }
+        numeric_value residue(0);
+        for(size_t i=genus;i<=degree_r;++i)
+            residue=residue+r[i]*inverse_sqrt[i-genus];
+        if(!residue.is_zero()) return false;
+        pole_order=residue_order+1;
+    }
     if(pole_order<2) return false;
     const size_t primitive_pole_order=pole_order-1;
     size_t maximum_b_degree=0;
-    bool has_b_terms=primitive_pole_order>=degree_p;
-    if(has_b_terms)
-        maximum_b_degree=(primitive_pole_order-degree_p)/2;
+    const bool odd_degree=(degree_p&1)!=0;
+    const size_t y_pole_order=odd_degree ? degree_p : (degree_p/2);
+    bool has_b_terms=primitive_pole_order>=y_pole_order;
+    if(has_b_terms){
+        maximum_b_degree=odd_degree
+            ? (primitive_pole_order-y_pole_order)/2
+            : primitive_pole_order-y_pole_order;
+    }
     if(has_b_terms && maximum_b_degree>=options.maximum_degree)
         return false;
     const size_t columns=has_b_terms ? maximum_b_degree+1 : 0;
@@ -21101,7 +21134,7 @@ risch_result exact_context::integrate_elementary_impl(
             (input_holomorphic ||
              integration_hyperelliptic_holomorphic_certificate(*this,residual,
                 modulus,variable,options) ||
-             integration_odd_hyperelliptic_no_elementary_certificate(*this,
+             integration_hyperelliptic_polynomial_no_elementary_certificate(*this,
                 residual,modulus,variable,options) ||
              integration_quartic_second_kind_certificate(*this,
                 residual,modulus,variable,options) ||
