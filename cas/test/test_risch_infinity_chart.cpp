@@ -127,6 +127,14 @@ int main(){
 
     integration_expr_poly shifted_holomorphic{
         rational_shift/rational_shift_p,context.integer(1)/rational_shift_p};
+    assert(integration_hyperelliptic_holomorphic_certificate(context,
+        shifted_holomorphic,rational_shift_modulus,x,risch_options()));
+    integration_expr_poly shifted_holomorphic_with_rational{
+        shifted_holomorphic[0]+context.integer(1)/(x+context.integer(1)),
+        shifted_holomorphic[1]};
+    assert(integration_hyperelliptic_holomorphic_certificate(context,
+        shifted_holomorphic_with_rational,rational_shift_modulus,x,
+        risch_options()));
     assert(integration_algebraic_infinity_reduce(context,shifted_holomorphic,
         rational_shift_modulus,x,risch_options(),exact,remainder)==status::solved);
     integration_expr_poly shifted_holomorphic_dy,
@@ -147,6 +155,15 @@ int main(){
             remainder[i]!=context.integer(0);
     }
     assert(shifted_holomorphic_remainder_nonzero);
+
+    integration_expr_poly shifted_second_kind{
+        x*x*rational_shift/rational_shift_p,
+        x*x/rational_shift_p};
+    assert(integration_hyperelliptic_polynomial_no_elementary_certificate(
+        context,shifted_second_kind,rational_shift_modulus,x,risch_options()));
+    shifted_second_kind[0]=context.integer(1)/(x+context.integer(1));
+    assert(integration_hyperelliptic_polynomial_no_elementary_certificate(
+        context,shifted_second_kind,rational_shift_modulus,x,risch_options()));
 
     exact_expr rational_radical=context.integer(1)/
         (x*x+context.integer(1));

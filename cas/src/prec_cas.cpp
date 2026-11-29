@@ -9234,8 +9234,43 @@ static bool integration_hyperelliptic_holomorphic_certificate(
     exact_context &context, const integration_expr_poly &residual,
     const integration_expr_poly &modulus, const exact_expr &variable,
     const risch_options &options){
-    if(modulus.size() != 3 || residual.size() < 2 ||
-       residual[0] != context.integer(0)) return false;
+    if(modulus.size()==3){
+        exact_expr middle=modulus[1],leading=modulus[2];
+        if(integration_normalize_expr_coefficient(context,middle,variable,
+                options.maximum_degree) && middle!=context.integer(0) &&
+           integration_normalize_expr_coefficient(context,leading,variable,
+                options.maximum_degree) && leading!=context.integer(0)){
+            exact_expr shift=middle/(context.integer(2)*leading);
+            exact_expr radicand=shift*shift-modulus[0]/leading;
+            if(!integration_normalize_expr_coefficient(context,shift,variable,
+                    options.maximum_degree) ||
+               !integration_normalize_expr_coefficient(context,radicand,variable,
+                    options.maximum_degree)) return false;
+            integration_expr_poly shifted_modulus{
+                -radicand,context.integer(0),context.integer(1)};
+            integration_expr_poly normalized_modulus;
+            exact_expr scale;
+            if(integration_binomial_normalize_generator(context,
+                    shifted_modulus,variable,options,normalized_modulus,scale)!=
+               integration_parametric_rde_status::solved) return false;
+            exact_expr constant=residual.empty()
+                ? context.integer(0) : residual[0];
+            exact_expr generator=residual.size()>1
+                ? residual[1] : context.integer(0);
+            return integration_hyperelliptic_holomorphic_certificate(context,
+                {constant-shift*generator,generator*scale},normalized_modulus,
+                variable,options);
+        }
+    }
+    if(modulus.size() != 3 || residual.size() < 2) return false;
+    if(residual[0]!=context.integer(0)){
+        integration_poly rational_numerator,rational_denominator;
+        if(!integration_parse_rational(residual[0],variable,
+                rational_numerator,rational_denominator,
+                options.maximum_degree,options.maximum_degree) ||
+           !integration_normalize_rational(rational_numerator,
+                rational_denominator)) return false;
+    }
     for(size_t i = 2; i < residual.size(); ++i)
         if(residual[i] != context.integer(0)) return false;
     exact_expr middle = modulus[1], leading = modulus[2];
@@ -9263,14 +9298,53 @@ static bool integration_hyperelliptic_holomorphic_certificate(
 }
 
 // For square-free y^2=P(x), a residue-free polynomial differential R dx/y
-// can only have an elementary primitive if it is exact. Pole orders bound
-// the possible primitive to B(x)y+constant; solve that finite exact system.
+// can only have an elementary primitive if it is exact. A rational dx part
+// has an elementary primitive independently, so it does not affect this test.
+// Pole orders bound the possible primitive to B(x)y+constant; solve that
+// finite exact system.
 static bool integration_hyperelliptic_polynomial_no_elementary_certificate(
     exact_context &context, const integration_expr_poly &residual,
     const integration_expr_poly &modulus, const exact_expr &variable,
     const risch_options &options){
-    if(modulus.size()!=3 || residual.size()<2 ||
-       residual[0]!=context.integer(0)) return false;
+    if(modulus.size()==3){
+        exact_expr middle=modulus[1],leading=modulus[2];
+        if(integration_normalize_expr_coefficient(context,middle,variable,
+                options.maximum_degree) && middle!=context.integer(0) &&
+           integration_normalize_expr_coefficient(context,leading,variable,
+                options.maximum_degree) && leading!=context.integer(0)){
+            exact_expr shift=middle/(context.integer(2)*leading);
+            exact_expr radicand=shift*shift-modulus[0]/leading;
+            if(!integration_normalize_expr_coefficient(context,shift,variable,
+                    options.maximum_degree) ||
+               !integration_normalize_expr_coefficient(context,radicand,variable,
+                    options.maximum_degree)) return false;
+            integration_expr_poly shifted_modulus{
+                -radicand,context.integer(0),context.integer(1)};
+            integration_expr_poly normalized_modulus;
+            exact_expr scale;
+            if(integration_binomial_normalize_generator(context,
+                    shifted_modulus,variable,options,normalized_modulus,scale)!=
+               integration_parametric_rde_status::solved) return false;
+            integration_expr_poly normalized_residual(2,context.integer(0));
+            exact_expr constant=residual.empty()
+                ? context.integer(0) : residual[0];
+            exact_expr generator=residual.size()>1
+                ? residual[1] : context.integer(0);
+            normalized_residual[0]=constant-shift*generator;
+            normalized_residual[1]=generator*scale;
+            return integration_hyperelliptic_polynomial_no_elementary_certificate(
+                context,normalized_residual,normalized_modulus,variable,options);
+        }
+    }
+    if(modulus.size()!=3 || residual.size()<2) return false;
+    if(residual[0]!=context.integer(0)){
+        integration_poly rational_numerator,rational_denominator;
+        if(!integration_parse_rational(residual[0],variable,
+                rational_numerator,rational_denominator,
+                options.maximum_degree,options.maximum_degree) ||
+           !integration_normalize_rational(rational_numerator,
+                rational_denominator)) return false;
+    }
     for(size_t i=2;i<residual.size();++i)
         if(residual[i]!=context.integer(0)) return false;
 
