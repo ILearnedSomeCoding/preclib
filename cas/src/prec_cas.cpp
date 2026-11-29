@@ -10023,6 +10023,121 @@ static integration_parametric_rde_status integration_algebraic_infinity_reduce(
         for(const auto &v : modulus) collision |= integration_depends_on(v,parameter);
         if(!collision) break;
     }
+    // Use the regular hyperelliptic chart z=t^ceil(deg(P)/2)*y at infinity.
+    // This turns the old high-order connection pole into a regular point or a
+    // simple branch point, where the finite-point Hermite reducer applies.
+    if(modulus.size()==3 && input.size()<=2){
+        exact_expr middle=modulus[1],leading=modulus[2];
+        if(integration_normalize_expr_coefficient(context,middle,variable,
+                options.maximum_degree) && middle==context.integer(0) &&
+           integration_normalize_expr_coefficient(context,leading,variable,
+                options.maximum_degree) && leading!=context.integer(0)){
+            integration_poly p,pd;
+            if(integration_parse_rational(-modulus[0]/leading,variable,p,pd,
+                    options.maximum_degree,options.maximum_degree) &&
+               integration_normalize_rational(p,pd) && pd.size()==1 &&
+               p.size()>=4 &&
+               integration_gcd_poly(p,integration_derivative_poly(p)).size()==1){
+                const size_t degree=p.size()-1;
+                const size_t scale=(degree+1)/2;
+                if(scale<=(size_t)INT64_MAX/2 &&
+                   scale<=SIZE_MAX/2){
+                    const size_t twice_scale=2*scale;
+                    if(twice_scale<=options.maximum_degree){
+                    integration_poly chart_radicand(twice_scale+1,
+                        numeric_value(0));
+                    for(size_t i=0;i<p.size();++i)
+                        chart_radicand[twice_scale-i]=p[i];
+                    exact_expr chart_p=integration_poly_expr(context,
+                        chart_radicand,parameter);
+                    integration_expr_poly chart_modulus{
+                        -chart_p,context.integer(0),context.integer(1)};
+                    integration_expr_poly q,reduced;
+                    if(integration_expr_divmod_rational_coefficients(context,
+                            input,modulus,variable,options.maximum_degree,q,
+                            reduced)){
+                        integration_expr_poly chart_input;
+                        bool fits_budget=true;
+                        for(size_t i=0;i<2;++i){
+                            const size_t exponent=2+scale*i;
+                            if(exponent>options.maximum_degree){
+                                fits_budget=false;
+                                break;
+                            }
+                            exact_expr coefficient=i<reduced.size()
+                                ? reduced[i] : context.integer(0);
+                            coefficient=-context.substitute(coefficient,variable,
+                                context.integer(1)/parameter)/
+                                context.power(parameter,context.integer(
+                                    (int64_t)exponent));
+                            if(!integration_normalize_expr_coefficient(context,
+                                    coefficient,parameter,options.maximum_degree)){
+                                fits_budget=false;
+                                break;
+                            }
+                            chart_input.push_back(std::move(coefficient));
+                        }
+                        if(fits_budget){
+                            integration_expr_poly chart_exact,chart_remainder;
+                            auto chart_status=integration_algebraic_finite_reduce(
+                                context,chart_input,chart_modulus,parameter,
+                                options,chart_exact,chart_remainder);
+                            if(chart_status==status::resource_limit ||
+                               chart_status==status::verification_failed)
+                                return chart_status;
+                            if(chart_status==status::solved){
+                                integration_expr_poly candidate(2,
+                                    context.integer(0));
+                                integration_expr_poly residual(2,
+                                    context.integer(0));
+                                exact_expr back=context.integer(1)/variable;
+                                for(size_t i=0;i<2;++i){
+                                    const size_t exponent=scale*i;
+                                    exact_expr scale_factor=exponent
+                                        ? context.power(variable,context.integer(
+                                            (int64_t)exponent))
+                                        : context.integer(1);
+                                    exact_expr exact=i<chart_exact.size()
+                                        ? chart_exact[i] : context.integer(0);
+                                    exact_expr rest=i<chart_remainder.size()
+                                        ? chart_remainder[i] : context.integer(0);
+                                    candidate[i]=context.substitute(exact,parameter,
+                                        back)/scale_factor;
+                                    residual[i]=-context.substitute(rest,parameter,
+                                        back)/(scale_factor*variable*variable);
+                                    if(!integration_normalize_expr_coefficient(context,
+                                            candidate[i],variable,options.maximum_degree) ||
+                                       !integration_normalize_expr_coefficient(context,
+                                            residual[i],variable,options.maximum_degree))
+                                        return status::verification_failed;
+                                }
+                                integration_expr_poly dz,derivative;
+                                if(!integration_algebraic_implicit_derivation(context,
+                                        modulus,variable,options,dz) ||
+                                   !integration_algebraic_quotient_derivative(context,
+                                        candidate,modulus,dz,variable,options,
+                                        derivative)) return status::verification_failed;
+                                for(size_t i=0;i<2;++i){
+                                    exact_expr error=(i<derivative.size()
+                                        ? derivative[i] : context.integer(0))+
+                                        residual[i]-(i<reduced.size()
+                                        ? reduced[i] : context.integer(0));
+                                    if(!integration_normalize_expr_coefficient(context,
+                                            error,variable,options.maximum_degree) ||
+                                       error!=context.integer(0))
+                                        return status::verification_failed;
+                                }
+                                exact_part=std::move(candidate);
+                                remainder=std::move(residual);
+                                return status::solved;
+                    }
+                        }
+                }
+                    }
+                }
+            }
+        }
+    }
     integration_expr_poly q,reduced,transformed_modulus,transformed;
     if(!integration_expr_divmod_rational_coefficients(context,input,modulus,variable,
         options.maximum_degree,q,reduced)) return status::unsupported;
