@@ -21636,11 +21636,16 @@ risch_result exact_context::integrate_elementary_impl(
                             c = conic_polynomial[0];
         if(a.is_zero() || (b*b-numeric_value(4)*a*c).is_zero()) return false;
 
-        numeric_value x0, y0;
-        bool found_point = false;
-        // Search proposes a point; the substitution is checked as an identity below.
-        for(int denominator = 1; denominator <= 8 && !found_point; ++denominator){
-            for(int magnitude = 0; magnitude <= 8 && !found_point; ++magnitude){
+        numeric_value x0;
+        exact_expr y0_expr;
+        bool found_rational_point = false;
+        bool found_quadratic_point = false;
+        numeric_value quadratic_x0;
+        exact_expr quadratic_y0;
+        numeric_value quadratic_point_value;
+        // Prefer a rational point, but retain an exact quadratic point as a fallback.
+        for(int denominator = 1; denominator <= 8 && !found_rational_point; ++denominator){
+            for(int magnitude = 0; magnitude <= 8 && !found_rational_point; ++magnitude){
                 for(int sign : {1,-1}){
                     if(magnitude == 0 && sign == -1) continue;
                     const int numerator = sign*magnitude;
@@ -21648,17 +21653,35 @@ risch_result exact_context::integrate_elementary_impl(
                         ? -numerator : numerator),precn_t(denominator)));
                     if(numerator < 0) candidate_x = -candidate_x;
                     numeric_value value_at_x = (a*candidate_x+b)*candidate_x+c;
+                    if(value_at_x.is_negative()) continue;
                     numeric_value candidate_y;
-                    if(value_at_x.is_negative() ||
-                       !exact_nth_root(value_at_x,2,candidate_y)) continue;
-                    x0 = std::move(candidate_x);
-                    y0 = std::move(candidate_y);
-                    found_point = true;
-                    break;
+                    if(!value_at_x.is_negative() &&
+                       exact_nth_root(value_at_x,2,candidate_y)){
+                        x0 = std::move(candidate_x);
+                        y0_expr = value(candidate_y);
+                        found_rational_point = true;
+                        break;
+                    }
+                    if(!found_quadratic_point){
+                        quadratic_x0 = std::move(candidate_x);
+                        quadratic_y0 = square_root(value(value_at_x));
+                        quadratic_point_value = std::move(value_at_x);
+                        found_quadratic_point = true;
+                    }
                 }
             }
         }
-        if(!found_point) return false;
+        if(!found_rational_point){
+            if(!found_quadratic_point) return false;
+            x0 = std::move(quadratic_x0);
+            y0_expr = std::move(quadratic_y0);
+        }
+        const bool has_quadratic_point = !found_rational_point;
+        const exact_expr point_generator = has_quadratic_point
+            ? y0_expr : exact_expr();
+        const integration_expr_poly point_modulus = has_quadratic_point
+            ? integration_expr_poly{-value(quadratic_point_value),integer(0),integer(1)}
+            : integration_expr_poly();
 
         exact_expr parameter;
         for(size_t suffix = 0;; ++suffix){
@@ -21666,7 +21689,7 @@ risch_result exact_context::integrate_elementary_impl(
             if(parameter != variable &&
                !integration_depends_on(expression,parameter)) break;
         }
-        const exact_expr x0_expr = value(x0), y0_expr = value(y0);
+        const exact_expr x0_expr = value(x0);
         const exact_expr a_expr = value(a), b_expr = value(b);
         const exact_expr denominator_expr = integration_poly_expr(*this,qd,variable);
         // Intersect y = y0 + t*(x-x0) with the conic to get its rational map.
@@ -21684,11 +21707,6 @@ risch_result exact_context::integrate_elementary_impl(
         const exact_expr curve_error = power(y_of_t,integer(2))-
             (a_expr*power(x_of_t,integer(2))+b_expr*x_of_t+value(c));
         if(curve_error.reachable_node_count() > options.maximum_nodes) return false;
-        integration_poly curve_n, curve_d;
-        if(!integration_parse_rational(curve_error,parameter,curve_n,curve_d,
-                options.maximum_degree,options.maximum_degree) ||
-           !integration_normalize_rational(curve_n,curve_d) ||
-           !integration_zero_poly(curve_n)) return false;
 
         exact_expr transformed = substitute(expression,roots[0],original_root_of_t);
         transformed = substitute(transformed,variable,x_of_t)*
@@ -21697,6 +21715,28 @@ risch_result exact_context::integrate_elementary_impl(
         exact_expr parameter_primitive = integration_rational_antiderivative(
             *this,transformed,parameter,options.maximum_degree,
             options.maximum_rothstein_degree,options.maximum_matrix_entries);
+        if(!parameter_primitive.valid()){
+            if(!has_quadratic_point) return false;
+            integration_expr_poly components;
+            if(!integration_parse_algebraic_quotient(*this,transformed,
+                    point_generator,point_modulus,parameter,options,components) ||
+               components.size()>2) return false;
+            parameter_primitive=integer(0);
+            exact_expr root_power=integer(1);
+            for(const exact_expr &component : components){
+                if(component!=integer(0)){
+                    exact_expr component_primitive=
+                        integration_rational_antiderivative(*this,component,
+                            parameter,options.maximum_degree,
+                            options.maximum_rothstein_degree,
+                            options.maximum_matrix_entries);
+                    if(!component_primitive.valid()) return false;
+                    parameter_primitive=parameter_primitive+
+                        root_power*component_primitive;
+                }
+                root_power=root_power*point_generator;
+            }
+        }
         if(!parameter_primitive.valid() ||
            parameter_primitive.reachable_node_count() > options.maximum_nodes)
             return false;
@@ -21711,6 +21751,16 @@ risch_result exact_context::integrate_elementary_impl(
                     denominator,options.maximum_degree,options.maximum_degree) &&
                integration_normalize_rational(numerator,denominator))
                 return integration_zero_poly(numerator);
+            if(has_quadratic_point){
+                integration_expr_poly coefficients;
+                return integration_parse_algebraic_quotient(*this,identity,
+                    point_generator,point_modulus,field_variable,options,
+                    coefficients) &&
+                    std::none_of(coefficients.begin(),coefficients.end(),
+                        [&](const exact_expr &coefficient){
+                            return coefficient!=integer(0);
+                        });
+            }
             std::vector<exact_expr> constant_roots;
             std::unordered_set<uint32_t> visited;
             auto collect_constants = [&](auto &&self,const exact_expr &part) -> void{
@@ -21735,6 +21785,7 @@ risch_result exact_context::integrate_elementary_impl(
                     return coefficient != integer(0);
                 });
         };
+        if(!zero_over_rational_function_field(curve_error,parameter)) return false;
         if(!zero_over_rational_function_field(
                 differentiate(parameter_primitive,parameter)-transformed,
                 parameter)) return false;
@@ -21750,9 +21801,18 @@ risch_result exact_context::integrate_elementary_impl(
                         return coefficient != integer(0);
                     });
         };
-        if(!zero_on_curve(substitute(x_of_t,parameter,slope)-variable) ||
-           !zero_on_curve(substitute(original_root_of_t,parameter,slope)-root))
-            return false;
+        bool inverse_verified =
+            zero_on_curve(substitute(x_of_t,parameter,slope)-variable) &&
+            zero_on_curve(substitute(original_root_of_t,parameter,slope)-root);
+        if(!inverse_verified){
+            // With an algebraic point, the curve and constant extensions form
+            // a compositum. Verify the rational inverse after pullback instead.
+            exact_expr parameter_roundtrip = substitute(
+                substitute(slope,root,original_root_of_t),variable,x_of_t)-
+                parameter;
+            if(!zero_over_rational_function_field(parameter_roundtrip,parameter))
+                return false;
+        }
         exact_expr candidate = substitute(parameter_primitive,parameter,slope);
         if(candidate.reachable_node_count() > options.maximum_nodes) return false;
 

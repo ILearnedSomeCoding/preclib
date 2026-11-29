@@ -92,6 +92,15 @@ int main(){
     assert(no_point_result.remainder==context.integer(0));
     assert(no_point_result.elementary_part==
         context.inverse_hyperbolic_sine(x)/context.square_root(context.integer(3)));
+    exact_expr no_rational_point_pole_input=context.integer(1)/
+        ((x+context.integer(1))*context.square_root(no_rational_point_quadratic));
+    risch_result no_rational_point_pole_result=context.integrate_elementary(
+        no_rational_point_pole_input,x);
+    if(no_rational_point_pole_result.status!=risch_status::elementary)
+        std::fprintf(stderr,"quadratic-extension point integration failed: %s\n",
+            no_rational_point_pole_result.diagnostic.c_str());
+    assert(no_rational_point_pole_result.status==risch_status::elementary);
+    assert(no_rational_point_pole_result.remainder==context.integer(0));
 
     std::puts("risch genus-0 quadratic curve ok");
     return 0;
