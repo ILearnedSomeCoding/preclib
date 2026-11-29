@@ -192,6 +192,30 @@ int main(){
     assert(three_root_result.status == risch_status::elementary);
     assert(three_root_result.remainder == context.integer(0));
 
+    exact_expr independent_curve_root = context.square_root(
+        x*x+context.integer(3));
+    exact_expr mixed_three_root_input = context.differentiate(
+        base_root+scaled_root+independent_curve_root,x);
+    risch_result mixed_three_root_result = context.integrate_elementary(
+        mixed_three_root_input,x);
+    if(mixed_three_root_result.status != risch_status::elementary)
+        std::fprintf(stderr,"three roots in two quadratic fields failed: %s\n",
+            mixed_three_root_result.diagnostic.c_str());
+    assert(mixed_three_root_result.status == risch_status::elementary);
+    assert(mixed_three_root_result.remainder == context.integer(0));
+    exact_expr mixed_three_root_error = context.differentiate(
+        mixed_three_root_result.elementary_part,x)-mixed_three_root_input;
+    mixed_three_root_error = context.substitute(mixed_three_root_error,
+        scaled_root,(x*x+context.integer(1))*base_root);
+    for(double sample : {0.0,1.0,2.0}){
+        exact_expr sampled_error=context.simplify(context.substitute(
+            mixed_three_root_error,x,context.value(
+                numeric_value(Number(sample)))));
+        assert(sampled_error.is_value());
+        Number error_value=sampled_error.value().to_number(128.0);
+        assert(abs(error_value)<Number(1e-10));
+    }
+
     exact_expr no_rational_point_quadratic=context.integer(3)*x*x+
         context.integer(3);
     exact_expr no_point_input=context.integer(1)/

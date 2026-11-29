@@ -21521,20 +21521,112 @@ risch_result exact_context::integrate_elementary_impl(
                 self(self,part.operand(i));
         };
         collect(collect,expression);
-        if(roots.size() != 2) return false;
+        if(roots.size() < 2) return false;
+        struct radical_model{
+            integration_poly squarefree;
+            numeric_value leading;
+            exact_expr scale;
+        };
+        struct radical_class{
+            exact_expr root;
+            radical_model model;
+        };
+        auto model_for_root=[&](const exact_expr &candidate,
+                radical_model &model){
+            integration_poly numerator,denominator;
+            if(!integration_parse_rational(candidate.operand(0),variable,
+                    numerator,denominator,degree_budget,degree_budget) ||
+               !integration_normalize_rational(numerator,denominator) ||
+               integration_zero_poly(numerator)) return false;
+            integration_poly product=integration_mul(numerator,denominator);
+            if(product.size()<2 || product.size()>degree_budget+1) return false;
+            const numeric_value leading=product.back();
+            integration_poly monic_product=product;
+            for(auto &coefficient:monic_product) coefficient=coefficient/leading;
+            integration_poly repeated=integration_gcd_poly(monic_product,
+                integration_derivative_poly(monic_product));
+            integration_poly layer;
+            if(!integration_divide_poly(monic_product,repeated,layer)) return false;
+            integration_poly square{numeric_value(1)};
+            integration_poly squarefree{numeric_value(1)};
+            for(size_t multiplicity=1;layer.size()>1;++multiplicity){
+                if(multiplicity>degree_budget) return false;
+                integration_poly next=integration_gcd_poly(layer,repeated);
+                integration_poly factor,next_repeated;
+                if(!integration_divide_poly(layer,next,factor) ||
+                   !integration_divide_poly(repeated,next,next_repeated))
+                    return false;
+                if(factor.size()>1){
+                    if(multiplicity/2)
+                        square=integration_mul(square,integration_pow_poly(
+                            factor,multiplicity/2));
+                    if(multiplicity&1)
+                        squarefree=integration_mul(squarefree,factor);
+                }
+                layer=std::move(next);
+                repeated=std::move(next_repeated);
+            }
+            integration_poly expected=squarefree;
+            for(auto &coefficient:expected) coefficient=coefficient*leading;
+            integration_poly square_squared=integration_mul(square,square);
+            integration_poly reconstructed;
+            if(!integration_divide_poly(product,square_squared,reconstructed) ||
+               reconstructed!=expected ||
+               integration_gcd_poly(reconstructed,
+                   integration_derivative_poly(reconstructed)).size()!=1)
+                return false;
+            model.squarefree=std::move(squarefree);
+            model.leading=leading;
+            model.scale=integration_poly_expr(*this,square,variable)/
+                integration_poly_expr(*this,denominator,variable);
+            return true;
+        };
+        std::vector<radical_class> classes;
+        exact_expr normalized_expression=expression;
+        for(const exact_expr &root : roots){
+            radical_model model;
+            if(!model_for_root(root,model)) return false;
+            auto found=std::find_if(classes.begin(),classes.end(),
+                [&](const radical_class &entry){
+                    return entry.model.squarefree==model.squarefree;
+                });
+            if(found==classes.end()){
+                classes.push_back({root,std::move(model)});
+                continue;
+            }
+            const numeric_value ratio=model.leading/found->model.leading;
+            if(ratio.is_zero()) return false;
+            const bool negative=ratio.is_negative();
+            const numeric_value magnitude=negative ? -ratio : ratio;
+            numeric_value rational_root;
+            exact_expr scalar=exact_nth_root(magnitude,2,rational_root)
+                ? value(rational_root) : square_root(value(magnitude));
+            if(negative) scalar=this->i()*scalar;
+            exact_expr replacement=scalar*model.scale/found->model.scale*
+                found->root;
+            normalized_expression=substitute(normalized_expression,root,
+                replacement);
+            if(normalized_expression.reachable_node_count()>
+               options.maximum_nodes) return false;
+        }
+        if(classes.size()!=2) return false;
         exact_expr parameter;
         for(size_t suffix = 0;; ++suffix){
             parameter = symbol("_risch_biquadratic_t_"+std::to_string(suffix));
-            if(parameter != variable && !integration_depends_on(expression,parameter)) break;
+            if(parameter != variable &&
+               !integration_depends_on(normalized_expression,parameter)) break;
         }
         integration_expr_poly modulus, input, exact, residual;
         exact_expr u,v;
-        if(!integration_biquadratic_field(*this,roots[0].operand(0),roots[1].operand(0),
+        if(!integration_biquadratic_field(*this,classes[0].root.operand(0),
+                classes[1].root.operand(0),
                 parameter,variable,options,modulus,u,v)) return false;
-        exact_expr transformed = substitute(substitute(expression,roots[0],u),roots[1],v);
+        exact_expr transformed = substitute(substitute(normalized_expression,
+            classes[0].root,u),classes[1].root,v);
         if(!integration_parse_algebraic_quotient(*this,transformed,parameter,modulus,
                 variable,options,input)) return false;
-        exact_expr a = roots[0].operand(0), b = roots[1].operand(0);
+        exact_expr a = classes[0].root.operand(0),
+                   b = classes[1].root.operand(0);
         bool input_holomorphic = integration_biquadratic_holomorphic_certificate(
             *this,input,a,b,variable,options);
         exact.assign(4,integer(0));
@@ -21550,7 +21642,7 @@ risch_result exact_context::integrate_elementary_impl(
             residual = {integer(0)};
         }
         return finish_algebraic_quotient(transformed,parameter,modulus,
-            roots[0]+roots[1],std::move(exact),std::move(residual),
+            classes[0].root+classes[1].root,std::move(exact),std::move(residual),
             &a,&b,input_holomorphic);
     };
     if(classify_biquadratic_function_field()){
