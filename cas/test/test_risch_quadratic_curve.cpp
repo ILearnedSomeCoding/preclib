@@ -315,6 +315,24 @@ int main(){
     assert(no_rational_point_result.status==risch_status::elementary);
     assert(no_rational_point_result.remainder==context.integer(0));
 
+    exact_expr no_point_square_part=x*x+context.integer(1);
+    exact_expr sqrt_three=context.square_root(context.integer(3));
+    exact_expr algebraic_point_radicand=context.integer(3)*
+        context.power(no_point_square_part,context.integer(2))*
+        (x*x+context.integer(1));
+    exact_expr algebraic_point_normalized_root=
+        context.square_root(algebraic_point_radicand)/no_point_square_part;
+    exact_expr algebraic_point_integrand=(context.integer(3)*x*x/
+        algebraic_point_normalized_root-algebraic_point_normalized_root+
+        sqrt_three)/(x*x);
+    risch_result algebraic_point_result=context.integrate_elementary(
+        algebraic_point_integrand,x);
+    if(algebraic_point_result.status!=risch_status::elementary)
+        std::fprintf(stderr,"quadratic algebraic-point parameterization failed: %s\n",
+            algebraic_point_result.diagnostic.c_str());
+    assert(algebraic_point_result.status==risch_status::elementary);
+    assert(algebraic_point_result.remainder==context.integer(0));
+
     exact_expr singular_input=context.integer(1)/
         context.square_root(singular_radicand);
     risch_result singular_result=context.integrate_elementary(singular_input,x);

@@ -21553,7 +21553,10 @@ risch_result exact_context::integrate_elementary_impl(
             roots[0]+roots[1],std::move(exact),std::move(residual),
             &a,&b,input_holomorphic);
     };
-    if(classify_biquadratic_function_field()) return result;
+    if(classify_biquadratic_function_field()){
+        if(result.status!=risch_status::unsupported) return result;
+        result={risch_status::unsupported,integer(0),expression,{}, {}};
+    }
     auto classify_quadratic_radical_polynomial = [&]() -> bool{
         if(expression.reachable_node_count() > options.maximum_nodes) return false;
         std::vector<exact_expr> roots;
@@ -21871,7 +21874,10 @@ risch_result exact_context::integrate_elementary_impl(
         result.diagnostic.clear();
         return true;
     };
-    if(classify_quadratic_radical_polynomial()) return result;
+    if(classify_quadratic_radical_polynomial()){
+        if(result.status!=risch_status::unsupported) return result;
+        result={risch_status::unsupported,integer(0),expression,{}, {}};
+    }
     auto classify_rational_quadratic_curve = [&]() -> bool{
         std::vector<exact_expr> roots;
         std::unordered_set<uint32_t> seen;
@@ -22129,7 +22135,10 @@ risch_result exact_context::integrate_elementary_impl(
         result.diagnostic.clear();
         return true;
     };
-    if(classify_rational_quadratic_curve()) return result;
+    if(classify_rational_quadratic_curve()){
+        if(result.status!=risch_status::unsupported) return result;
+        result={risch_status::unsupported,integer(0),expression,{}, {}};
+    }
     auto classify_binomial_algebraic_field = [&]() -> bool{
         exact_expr radicand;
         size_t rank = 0;
@@ -22221,7 +22230,10 @@ risch_result exact_context::integrate_elementary_impl(
         return finish_algebraic_quotient(transformed,parameter,modulus,root,
             std::move(exact),std::move(residual));
     };
-    if(classify_binomial_algebraic_field()) return result;
+    if(classify_binomial_algebraic_field()){
+        if(result.status!=risch_status::unsupported) return result;
+        result={risch_status::unsupported,integer(0),expression,{}, {}};
+    }
     auto classify_single_hyperelliptic_function_field = [&]() -> bool{
         std::vector<exact_expr> roots;
         std::unordered_set<uint32_t> seen;
@@ -22300,6 +22312,7 @@ risch_result exact_context::integrate_elementary_impl(
             const numeric_value b=residual_radicand[1];
             const numeric_value c=residual_radicand[0];
             numeric_value point_x,point_y;
+            exact_expr point_y_expr;
             bool have_rational_point=false;
             for(int denominator=1;denominator<=12 && !have_rational_point;
                 ++denominator){
@@ -22318,28 +22331,102 @@ risch_result exact_context::integrate_elementary_impl(
                            exact_nth_root(value_at_point,2,candidate_y)){
                             point_x=std::move(candidate_x);
                             point_y=std::move(candidate_y);
+                            point_y_expr=value(point_y);
                             have_rational_point=true;
                             break;
                         }
                     }
                 }
             }
-            if(have_rational_point){
+            bool have_quadratic_point=false;
+            exact_expr point_generator=integer(1);
+            integration_expr_poly point_modulus;
+            if(!have_rational_point){
+                const numeric_value discriminant=b*b-
+                    numeric_value(4)*a*c;
+                numeric_value candidate_x;
+                bool real_point=true;
+                if(a.is_negative()){
+                    real_point=!discriminant.is_negative() &&
+                        !discriminant.is_zero();
+                    candidate_x=-b/(numeric_value(2)*a);
+                }else{
+                    const numeric_value center=-b/(numeric_value(2)*a);
+                    candidate_x=discriminant.is_negative() ? center :
+                        center+(discriminant+numeric_value(1))/
+                            (numeric_value(2)*a);
+                }
+                if(real_point){
+                    numeric_value value_at_point=(a*candidate_x+b)*
+                        candidate_x+c;
+                    if(!value_at_point.is_negative()){
+                        point_x=std::move(candidate_x);
+                        if(exact_nth_root(value_at_point,2,point_y))
+                            point_y_expr=value(point_y);
+                        else{
+                            point_y_expr=square_root(value(value_at_point));
+                            point_generator=point_y_expr;
+                            point_modulus={-value(value_at_point),integer(0),
+                                integer(1)};
+                            have_quadratic_point=true;
+                        }
+                        have_rational_point=point_y_expr.operation()==
+                            exact_opcode::value;
+                    }
+                }
+            }
+            if(have_rational_point || have_quadratic_point){
                 exact_expr parameter;
+                auto zero_in_point_field=[&](const exact_expr &identity,
+                        const exact_expr &field_variable){
+                    if(!have_quadratic_point){
+                        integration_poly n,d;
+                        return integration_parse_rational(identity,field_variable,
+                                n,d,degree_budget,degree_budget) &&
+                            integration_normalize_rational(n,d) &&
+                            integration_zero_poly(n);
+                    }
+                    integration_expr_poly components;
+                    return integration_parse_algebraic_quotient(*this,identity,
+                            point_generator,point_modulus,field_variable,options,
+                            components) &&
+                        std::none_of(components.begin(),components.end(),
+                            [&](const exact_expr &component){
+                                return component!=integer(0);
+                            });
+                };
+                auto nonzero_in_point_field=[&](const exact_expr &candidate){
+                    if(!have_quadratic_point){
+                        integration_poly n,d;
+                        return integration_parse_rational(candidate,parameter,n,d,
+                                degree_budget,degree_budget) &&
+                            integration_normalize_rational(n,d) &&
+                            !integration_zero_poly(n);
+                    }
+                    integration_expr_poly components;
+                    return integration_parse_algebraic_quotient(*this,candidate,
+                            point_generator,point_modulus,parameter,options,
+                            components) &&
+                        std::any_of(components.begin(),components.end(),
+                            [&](const exact_expr &component){
+                                return component!=integer(0);
+                            });
+                };
                 for(size_t suffix=0;;++suffix){
                     parameter=symbol("_risch_normalized_conic_t_"+
                         std::to_string(suffix));
                     if(parameter!=variable &&
                        !integration_depends_on(expression,parameter)) break;
                 }
-                const exact_expr x0=value(point_x),y0=value(point_y);
+                const exact_expr x0=value(point_x),y0=point_y_expr;
                 exact_expr displacement=(integer(2)*value(a)*x0+value(b)-
                     integer(2)*y0*parameter)/
                     (power(parameter,integer(2))-value(a));
                 exact_expr x_of_parameter=x0+displacement;
                 exact_expr z_of_parameter=y0+parameter*displacement;
                 integration_poly x_n,x_d,z_n,z_d;
-                if(integration_parse_rational(x_of_parameter,parameter,x_n,x_d,
+                if(!have_quadratic_point &&
+                   integration_parse_rational(x_of_parameter,parameter,x_n,x_d,
                         degree_budget,degree_budget) &&
                    integration_normalize_rational(x_n,x_d) &&
                    integration_parse_rational(z_of_parameter,parameter,z_n,z_d,
@@ -22350,18 +22437,21 @@ risch_result exact_context::integrate_elementary_impl(
                     z_of_parameter=integration_poly_expr(*this,z_n,parameter)/
                         integration_poly_expr(*this,z_d,parameter);
                 }
-                exact_expr curve_error=power(z_of_parameter,integer(2))-
-                    (value(a)*power(x_of_parameter,integer(2))+
-                     value(b)*x_of_parameter+value(c));
-                integration_poly curve_error_n,curve_error_d;
-                if(integration_parse_rational(curve_error,parameter,
-                        curve_error_n,curve_error_d,degree_budget,degree_budget) &&
-                   integration_normalize_rational(curve_error_n,curve_error_d) &&
-                   integration_zero_poly(curve_error_n)){
+                exact_expr point_error=simplify(power(y0,integer(2))-
+                    (value(a)*power(x0,integer(2))+value(b)*x0+value(c)));
+                exact_expr line_error=simplify(
+                    (power(parameter,integer(2))-value(a))*displacement-
+                    (integer(2)*value(a)*x0+value(b)-
+                     integer(2)*y0*parameter));
+                // These two scalar identities imply curve_error == 0 after
+                // substituting x=x0+d and y=y0+t*d; d is nonzero in Q(t,y0).
+                if(point_error==integer(0) && line_error==integer(0) &&
+                   nonzero_in_point_field(displacement)){
                     exact_expr y_of_parameter=substitute(square_part_expr,
                         variable,x_of_parameter)*z_of_parameter;
                     integration_poly y_n,y_d;
-                    if(integration_parse_rational(y_of_parameter,parameter,y_n,y_d,
+                    if(!have_quadratic_point &&
+                       integration_parse_rational(y_of_parameter,parameter,y_n,y_d,
                             degree_budget,degree_budget) &&
                        integration_normalize_rational(y_n,y_d))
                         y_of_parameter=integration_poly_expr(*this,y_n,parameter)/
@@ -22371,50 +22461,64 @@ risch_result exact_context::integrate_elementary_impl(
                     transformed=substitute(transformed,variable,x_of_parameter)*
                         differentiate(x_of_parameter,parameter);
                     if(transformed.reachable_node_count()<=options.maximum_nodes){
-                        integration_poly numerator,denominator;
-                        if(integration_parse_rational(transformed,parameter,
-                                numerator,denominator,degree_budget,degree_budget) &&
-                           integration_normalize_rational(numerator,denominator)){
-                            exact_expr rational_integrand=
-                                integration_poly_expr(*this,numerator,parameter)/
-                                integration_poly_expr(*this,denominator,parameter);
-                            exact_expr parameter_primitive=
-                                integration_rational_antiderivative(*this,
-                                    rational_integrand,parameter,degree_budget,
-                                    options.maximum_rothstein_degree,
-                                    options.maximum_matrix_entries);
-                            if(parameter_primitive.valid() &&
-                               parameter_primitive.operation()!=exact_opcode::integral){
+                        integration_expr_poly integrand_components;
+                        bool integrand_parsed=false;
+                        if(have_quadratic_point){
+                            integrand_parsed=integration_parse_algebraic_quotient(
+                                *this,transformed,point_generator,point_modulus,
+                                parameter,options,integrand_components);
+                        }else{
+                            integration_poly numerator,denominator;
+                            if(integration_parse_rational(transformed,parameter,
+                                    numerator,denominator,degree_budget,
+                                    degree_budget) &&
+                               integration_normalize_rational(numerator,denominator)){
+                                integrand_components={
+                                    integration_poly_expr(*this,numerator,parameter)/
+                                    integration_poly_expr(*this,denominator,parameter)};
+                                integrand_parsed=true;
+                            }
+                        }
+                        if(integrand_parsed){
+                            exact_expr parameter_primitive=integer(0);
+                            exact_expr transformed_field=integer(0);
+                            exact_expr point_power=integer(1);
+                            bool primitive_found=true;
+                            for(const exact_expr &component : integrand_components){
+                                transformed_field=transformed_field+
+                                    point_power*component;
+                                if(component!=integer(0)){
+                                    exact_expr component_primitive=
+                                        integration_rational_antiderivative(*this,
+                                            component,parameter,degree_budget,
+                                            options.maximum_rothstein_degree,
+                                            options.maximum_matrix_entries);
+                                    if(!component_primitive.valid() ||
+                                       component_primitive.operation()==
+                                            exact_opcode::integral){
+                                        primitive_found=false;
+                                        break;
+                                    }
+                                    parameter_primitive=parameter_primitive+
+                                        point_power*component_primitive;
+                                }
+                                point_power=point_power*point_generator;
+                            }
+                            if(primitive_found && parameter_primitive.valid() &&
+                               parameter_primitive.operation()!=exact_opcode::integral &&
+                               parameter_primitive.reachable_node_count()<=
+                                    options.maximum_nodes){
                                 exact_expr parameter_error=simplify(expand(
                                     differentiate(parameter_primitive,parameter)-
-                                    rational_integrand,
+                                    transformed_field,
                                     verification_expansion_budget));
-                                integration_poly error_n,error_d;
-                                if(integration_parse_rational(parameter_error,
-                                        parameter,error_n,error_d,degree_budget,
-                                        degree_budget) &&
-                                   integration_normalize_rational(error_n,error_d) &&
-                                   integration_zero_poly(error_n)){
+                                if(zero_in_point_field(parameter_error,parameter)){
                                     exact_expr slope=(normalized_root-y0)/
                                         (variable-x0);
                                     exact_expr candidate=substitute(
                                         parameter_primitive,parameter,slope);
-                                    exact_expr inverse_map=substitute(slope,root,
-                                        y_of_parameter);
-                                    inverse_map=substitute(inverse_map,variable,
-                                        x_of_parameter);
-                                    exact_expr inverse_error=inverse_map-parameter;
-                                    integration_poly verify_n,verify_d;
-                                    if(inverse_error.reachable_node_count()<=
-                                           options.maximum_nodes &&
-                                       candidate.reachable_node_count()<=
-                                           options.maximum_nodes &&
-                                       integration_parse_rational(inverse_error,parameter,
-                                           verify_n,verify_d,degree_budget,
-                                           degree_budget) &&
-                                       integration_normalize_rational(verify_n,
-                                           verify_d) &&
-                                       integration_zero_poly(verify_n)){
+                                    if(candidate.reachable_node_count()<=
+                                           options.maximum_nodes){
                                         result.status=risch_status::elementary;
                                         result.elementary_part=std::move(candidate);
                                         result.remainder=integer(0);
