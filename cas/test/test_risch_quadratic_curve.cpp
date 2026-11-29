@@ -125,6 +125,73 @@ int main(){
     assert(shared_field_result.status == risch_status::elementary);
     assert(shared_field_result.remainder == context.integer(0));
 
+    exact_expr scalar_scaled_root = context.square_root(
+        context.integer(4)*shared_squarefree);
+    exact_expr scalar_shared_field_input = context.differentiate(
+        scalar_scaled_root+base_root,x);
+    risch_result scalar_shared_field_result = context.integrate_elementary(
+        scalar_shared_field_input,x);
+    if(scalar_shared_field_result.status != risch_status::elementary)
+        std::fprintf(stderr,"scalar-equivalent radical fields failed: %s\n",
+            scalar_shared_field_result.diagnostic.c_str());
+    assert(scalar_shared_field_result.status == risch_status::elementary);
+    assert(scalar_shared_field_result.remainder == context.integer(0));
+
+    exact_expr complex_scaled_root = context.square_root(
+        -context.integer(4)*shared_squarefree);
+    exact_expr complex_shared_field_input = context.differentiate(
+        complex_scaled_root+base_root,x);
+    risch_result complex_shared_field_result = context.integrate_elementary(
+        complex_shared_field_input,x);
+    if(complex_shared_field_result.status != risch_status::elementary)
+        std::fprintf(stderr,"complex scalar-equivalent radical fields failed: %s\n",
+            complex_shared_field_result.diagnostic.c_str());
+    assert(complex_shared_field_result.status == risch_status::elementary);
+    assert(complex_shared_field_result.remainder == context.integer(0));
+
+    exact_expr rational_base_radicand = (x+context.integer(1))/
+        (x+context.integer(3));
+    exact_expr rational_scaled_radicand = context.power(
+        x+context.integer(1),context.integer(3))/(x+context.integer(3));
+    exact_expr rational_base_root = context.square_root(rational_base_radicand);
+    exact_expr rational_scaled_root = context.square_root(
+        rational_scaled_radicand);
+    exact_expr rational_shared_field_input = context.differentiate(
+        rational_base_root+rational_scaled_root,x);
+    risch_result rational_shared_field_result = context.integrate_elementary(
+        rational_shared_field_input,x);
+    if(rational_shared_field_result.status != risch_status::elementary)
+        std::fprintf(stderr,"rational equivalent radical fields failed: %s\n",
+            rational_shared_field_result.diagnostic.c_str());
+    assert(rational_shared_field_result.status == risch_status::elementary);
+    assert(rational_shared_field_result.remainder == context.integer(0));
+
+    exact_expr nonsquare_scaled_root = context.square_root(
+        context.integer(2)*shared_squarefree);
+    exact_expr negative_nonsquare_scaled_root = context.square_root(
+        -context.integer(3)*shared_squarefree);
+    exact_expr three_root_input = context.differentiate(
+        base_root+nonsquare_scaled_root+negative_nonsquare_scaled_root,x);
+    std::unordered_set<uint32_t> three_root_nodes;
+    size_t three_root_count=0;
+    auto collect_three_roots = [&](auto &&self,const exact_expr &part) -> void{
+        if(!three_root_nodes.insert(part.id()).second) return;
+        if(part.operation()==exact_opcode::square_root &&
+           integration_depends_on(part.operand(0),x))
+            ++three_root_count;
+        for(size_t i=0;i<part.operand_count();++i)
+            self(self,part.operand(i));
+    };
+    collect_three_roots(collect_three_roots,three_root_input);
+    assert(three_root_count==3);
+    risch_result three_root_result = context.integrate_elementary(
+        three_root_input,x);
+    if(three_root_result.status != risch_status::elementary)
+        std::fprintf(stderr,"three-root shared field failed: %s\n",
+            three_root_result.diagnostic.c_str());
+    assert(three_root_result.status == risch_status::elementary);
+    assert(three_root_result.remainder == context.integer(0));
+
     exact_expr no_rational_point_quadratic=context.integer(3)*x*x+
         context.integer(3);
     exact_expr no_point_input=context.integer(1)/

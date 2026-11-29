@@ -22251,6 +22251,7 @@ risch_result exact_context::integrate_elementary_impl(
         if(roots.size()>1){
             struct radical_model{
                 integration_poly squarefree;
+                numeric_value leading;
                 exact_expr scale;
             };
             auto model_for_root=[&](const exact_expr &candidate,
@@ -22301,7 +22302,8 @@ risch_result exact_context::integrate_elementary_impl(
                    integration_gcd_poly(reconstructed,
                         integration_derivative_poly(reconstructed)).size()!=1)
                     return false;
-                model.squarefree=std::move(reconstructed);
+                model.squarefree=std::move(squarefree);
+                model.leading=leading_coefficient;
                 model.scale=integration_poly_expr(*this,square,variable)/
                     integration_poly_expr(*this,denominator,variable);
                 return true;
@@ -22313,8 +22315,24 @@ risch_result exact_context::integrate_elementary_impl(
                 if(!model_for_root(roots[i],candidate_model) ||
                    candidate_model.squarefree!=reference_model.squarefree)
                     return false;
+                const numeric_value scalar_ratio=candidate_model.leading/
+                    reference_model.leading;
+                if(scalar_ratio.is_zero()) return false;
+                numeric_value scalar_square_root;
+                exact_expr scalar_factor;
+                const bool negative_ratio=scalar_ratio.is_negative();
+                const numeric_value absolute_ratio=negative_ratio
+                    ? -scalar_ratio : scalar_ratio;
+                if(exact_nth_root(absolute_ratio,2,scalar_square_root))
+                    scalar_factor=value(scalar_square_root);
+                else
+                    scalar_factor=square_root(value(absolute_ratio));
+                if(negative_ratio) scalar_factor=this->i()*scalar_factor;
                 normalized_expression=substitute(normalized_expression,roots[i],
-                    candidate_model.scale/reference_model.scale*roots[0]);
+                    scalar_factor*candidate_model.scale/
+                        reference_model.scale*roots[0]);
+                if(normalized_expression.reachable_node_count()>
+                   options.maximum_nodes) return false;
             }
         }
         const exact_expr radicand=roots[0].operand(0);
