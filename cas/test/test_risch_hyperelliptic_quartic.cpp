@@ -81,6 +81,12 @@ int main(){
         context.power(x,context.integer(2))/quintic_root;
     risch_result quintic_second_kind=context.integrate_elementary(
         quintic_outside_holomorphic_basis,x);
+    if(quintic_second_kind.status!=risch_status::proven_nonelementary)
+        std::fprintf(stderr,"quintic second kind status=%d diagnostic=%s part=%s remainder=%s\n",
+            (int)quintic_second_kind.status,
+            quintic_second_kind.diagnostic.c_str(),
+            quintic_second_kind.elementary_part.to_string().c_str(),
+            quintic_second_kind.remainder.to_string().c_str());
     assert(quintic_second_kind.status==risch_status::proven_nonelementary);
     assert(quintic_second_kind.remainder!=context.integer(0));
     assert(verifies_decomposition(quintic_second_kind.elementary_part,
