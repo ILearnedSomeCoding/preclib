@@ -4728,7 +4728,8 @@ static bool integration_laurent_exponent_range(
 
 static exact_expr integration_joint_primitives(
     exact_context &context, const exact_expr &expression, const exact_expr &variable,
-    const risch_options &options, const exact_expr &rde_coefficient = exact_expr()){
+    const risch_options &options, const exact_expr &rde_coefficient = exact_expr(),
+    std::vector<exact_expr> *result_conditions = nullptr){
     if(!integration_exact_expression_tree(expression) ||
        (rde_coefficient.valid() &&
         !integration_exact_expression_tree(rde_coefficient))) return exact_expr();
@@ -4741,7 +4742,105 @@ static exact_expr integration_joint_primitives(
         for(size_t i = 0; i < part.operand_count(); ++i) self(self, part.operand(i));
     };
     collect(collect, expression);
-    if(generators.size() < 2) return exact_expr();
+    if(generators.empty()) return exact_expr();
+    bool has_mixed_laurent_axis = false;
+    for(const auto &generator : generators){
+        int64_t minimum = 0, maximum = 0;
+        if(integration_laurent_exponent_range(expression, generator,
+                minimum, maximum) && minimum < 0 && maximum > 0){
+            has_mixed_laurent_axis = true;
+            break;
+        }
+    }
+    if(has_mixed_laurent_axis && options.maximum_nodes &&
+       options.maximum_matrix_entries){
+        size_t expansion_terms = std::min(options.maximum_nodes,
+                                          options.maximum_matrix_entries);
+        exact_expr expanded = context.expand(expression, expansion_terms);
+        if(expanded.valid() &&
+           expanded.reachable_node_count() <= options.maximum_nodes){
+            std::vector<exact_expr> terms;
+            auto flatten = [&](auto &&self, const exact_expr &part) -> void{
+                if(part.operation() == exact_opcode::add){
+                    for(size_t i = 0; i < part.operand_count(); ++i)
+                        self(self, part.operand(i));
+                }else terms.push_back(part);
+            };
+            flatten(flatten, expanded);
+            std::map<std::vector<int>, std::vector<exact_expr>> groups;
+            bool parsed = !terms.empty() && terms.size() <= expansion_terms;
+            for(const exact_expr &term : terms){
+                std::vector<int> sign_pattern(generators.size(), 0);
+                for(size_t i = 0; i < generators.size() && parsed; ++i){
+                    int64_t exponent = 0;
+                    auto add_exponent = [&](int64_t increment) -> bool{
+                        if((increment > 0 && exponent >
+                                std::numeric_limits<int64_t>::max() - increment) ||
+                           (increment < 0 && exponent <
+                                std::numeric_limits<int64_t>::min() - increment))
+                            return false;
+                        exponent += increment;
+                        return true;
+                    };
+                    auto parse_monomial = [&](auto &&self,
+                                              const exact_expr &part) -> bool{
+                        if(part == generators[i]) return add_exponent(1);
+                        if(!integration_depends_on(part, generators[i]))
+                            return true;
+                        if(part.operation() == exact_opcode::power &&
+                           part.operand(0) == generators[i]){
+                            int64_t power = 0;
+                            return integration_signed_exponent(part.operand(1),
+                                                               power) &&
+                                   add_exponent(power);
+                        }
+                        if(part.operation() == exact_opcode::multiply){
+                            for(size_t k = 0; k < part.operand_count(); ++k)
+                                if(!self(self, part.operand(k))) return false;
+                            return true;
+                        }
+                        return false;
+                    };
+                    parsed = parse_monomial(parse_monomial, term);
+                    if(parsed) sign_pattern[i] = exponent < 0 ? -1 :
+                                                  exponent > 0 ? 1 : 0;
+                }
+                if(!parsed) break;
+                groups[sign_pattern].push_back(term);
+            }
+            if(parsed && groups.size() > 1 &&
+               groups.size() <= options.maximum_matrix_entries){
+                exact_expr candidate = context.integer(0);
+                std::vector<exact_expr> split_conditions;
+                for(const auto &entry : groups){
+                    exact_expr component = context.add(entry.second);
+                    if(component.reachable_node_count() > options.maximum_nodes)
+                        return exact_expr();
+                    risch_result lower = context.integrate_elementary(
+                        component, variable, options);
+                    if(lower.status != risch_status::elementary ||
+                       lower.remainder != context.integer(0) ||
+                       (!result_conditions && !lower.conditions.empty()))
+                        return exact_expr();
+                    for(const exact_expr &condition : lower.conditions)
+                        if(std::find(split_conditions.begin(),
+                                     split_conditions.end(), condition) ==
+                           split_conditions.end())
+                            split_conditions.push_back(condition);
+                    candidate = candidate + lower.elementary_part;
+                    if(candidate.reachable_node_count() > options.maximum_nodes)
+                        return exact_expr();
+                }
+                if(result_conditions)
+                    for(const exact_expr &condition : split_conditions)
+                        if(std::find(result_conditions->begin(),
+                                     result_conditions->end(), condition) ==
+                           result_conditions->end())
+                            result_conditions->push_back(condition);
+                return candidate;
+            }
+        }
+    }
     exact_expr normalized = expression;
     std::vector<exact_expr> working_generators = generators;
     // A direction with only non-positive powers becomes an ordinary
@@ -4812,6 +4911,10 @@ static exact_expr integration_joint_primitives(
         input = std::move(expanded);
         counts.push_back(count);
     }
+    if(working_generators.size() == 1)
+        return integration_parametric_primitive_grid(context, input,
+            working_generators, counts, variable, options,
+            rde_coefficient.valid() ? rde_coefficient : context.integer(0));
     return integration_joint_primitive_grid(context, input, working_generators,
         counts, variable, options, rde_coefficient);
 }
@@ -17685,7 +17788,8 @@ risch_result exact_context::integrate_elementary_impl(
             return true;
         }
         exact_expr multilog_candidate = integration_joint_primitives(
-            *this, expression, variable, options);
+            *this, expression, variable, options, exact_expr(),
+            &result.conditions);
         if(multilog_candidate.valid()){
             result.status = risch_status::elementary;
             result.elementary_part = std::move(multilog_candidate);
@@ -19616,6 +19720,33 @@ risch_result exact_context::integrate_elementary_impl(
                                  condition) == conditions.end())
                         conditions.push_back(condition);
                 break;
+            }
+        }
+
+        if(unresolved_terms > 1){
+            std::vector<exact_expr> joint_conditions;
+            exact_expr joint_primitive = integration_joint_primitives(
+                *this, remainder, variable, options, exact_expr(),
+                &joint_conditions);
+            if(joint_primitive.valid() &&
+               joint_primitive.reachable_node_count() <= options.maximum_nodes){
+                size_t verification_budget = std::min((size_t)100000,
+                                                       options.maximum_nodes);
+                exact_expr error = simplify(expand(
+                    differentiate(joint_primitive, variable) - remainder,
+                    verification_budget));
+                if(error == integer(0)){
+                    candidate = candidate + joint_primitive;
+                    for(const exact_expr &condition : joint_conditions)
+                        if(std::find(conditions.begin(), conditions.end(),
+                                     condition) == conditions.end())
+                            conditions.push_back(condition);
+                    remainder = integer(0);
+                    unresolved_terms = 0;
+                    sole_remainder_is_proven_nonelementary = false;
+                    if(candidate.reachable_node_count() > options.maximum_nodes)
+                        return false;
+                }
             }
         }
 
