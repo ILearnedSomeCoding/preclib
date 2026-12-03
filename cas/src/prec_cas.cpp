@@ -4466,14 +4466,16 @@ static exact_expr integration_parametric_primitive_polynomial(
     const exact_expr &, const risch_options &, const exact_expr &);
 static exact_expr integration_parametric_primitive_grid(
     exact_context &, const integration_expr_poly &, const std::vector<exact_expr> &,
-    const std::vector<size_t> &, const exact_expr &, const risch_options &, const exact_expr &);
+    const std::vector<size_t> &, const exact_expr &, const risch_options &, const exact_expr &,
+    const std::vector<int64_t> & = {});
 
 static exact_expr integration_joint_primitive_grid(
     exact_context &context, const integration_expr_poly &input,
     const std::vector<exact_expr> &generators, const std::vector<size_t> &counts,
     const exact_expr &variable,
     const risch_options &options,
-    const exact_expr &rde_coefficient = exact_expr()){
+    const exact_expr &rde_coefficient = exact_expr(),
+    const std::vector<int64_t> &requested_offsets = {}){
     if(generators.empty() || counts.size() != generators.size()) return exact_expr();
     for(const exact_expr &coefficient : input)
         if(!integration_exact_expression_tree(coefficient)) return exact_expr();
@@ -4484,11 +4486,17 @@ static exact_expr integration_joint_primitive_grid(
     if(generators.size() > 1){
         exact_expr parametric = integration_parametric_primitive_grid(context, input,
             generators, counts, variable, options,
-            rde_coefficient.valid() ? rde_coefficient : context.integer(0));
+            rde_coefficient.valid() ? rde_coefficient : context.integer(0),
+            requested_offsets);
         if(parametric.valid()) return parametric;
     }
     size_t levels = 1;
     std::vector<size_t> steps;
+    std::vector<int64_t> offsets(generators.size(), 0);
+    if(!requested_offsets.empty()){
+        if(requested_offsets.size() != generators.size()) return exact_expr();
+        offsets = requested_offsets;
+    }
     std::vector<integration_poly> an, ad;
     integration_poly common{numeric_value(1)};
     for(size_t j = 0; j < generators.size(); ++j){
@@ -4596,11 +4604,12 @@ static exact_expr integration_joint_primitive_grid(
                     matrix[offset + i + k][column] + diagonal[i];
             for(size_t j = 0; j < generators.size(); ++j){
                 size_t exponent = (level / steps[j]) % counts[j];
-                if(!exponent) continue;
+                int64_t actual_exponent = offsets[j] + (int64_t)exponent;
+                if(!actual_exponent || !exponent) continue;
                 for(size_t i = 0; i < coupling[j].size(); ++i){
                     size_t row = (level - steps[j]) * rows_per_level + i + k;
                     matrix[row][column] = matrix[row][column] +
-                        coupling[j][i] * numeric_value(exponent);
+                        coupling[j][i] * numeric_value(actual_exponent);
                 }
             }
         }
@@ -4624,10 +4633,11 @@ static exact_expr integration_joint_primitive_grid(
             integration_mul(diagonal, coefficients[j]));
         for(size_t axis = 0; axis < generators.size(); ++axis){
             size_t exponent = (j / steps[axis]) % counts[axis];
+            int64_t actual_exponent = offsets[axis] + (int64_t)exponent;
             if(exponent + 1 == counts[axis]) continue;
             integration_poly term = integration_mul(coupling[axis],
                 coefficients[j + steps[axis]]);
-            for(auto &v : term) v = v * numeric_value(exponent + 1);
+            for(auto &v : term) v = v * numeric_value(actual_exponent + 1);
             lhs = integration_add(lhs, term);
         }
         integration_trim(lhs);
@@ -4637,10 +4647,19 @@ static exact_expr integration_joint_primitive_grid(
     exact_expr result = context.integer(0);
     for(size_t j = 0; j < levels; ++j){
         if(integration_zero_poly(coefficients[j])) continue;
+        bool boundary = false;
+        for(size_t axis = 0; axis < generators.size(); ++axis)
+            if(offsets[axis] != 0 &&
+               (j / steps[axis]) % counts[axis] == 0)
+                boundary = true;
+        if(boundary) return exact_expr();
         exact_expr term = expressions[j];
         for(size_t axis = 0; axis < generators.size(); ++axis){
             size_t exponent = (j / steps[axis]) % counts[axis];
-            if(exponent) term = term * context.power(generators[axis], context.integer(exponent));
+            int64_t actual_exponent = offsets[axis] + (int64_t)exponent;
+            if(actual_exponent)
+                term = term * context.power(generators[axis],
+                    context.integer(actual_exponent));
         }
         result = result + term;
     }
@@ -4891,6 +4910,28 @@ static exact_expr integration_joint_primitives(
             working_generators[i] = reciprocal;
         }
     }
+    std::vector<int64_t> generator_offsets(working_generators.size(), 0);
+    for(size_t i = 0; i < working_generators.size(); ++i){
+        int64_t minimum = 0, maximum = 0;
+        if(!integration_laurent_exponent_range(normalized, working_generators[i],
+                minimum, maximum)) return exact_expr();
+        if(minimum < 0 && maximum > 0){
+            uint64_t shift = (uint64_t)(-(minimum + 1)) + 1;
+            uint64_t span = (uint64_t)maximum - (uint64_t)minimum;
+            if(minimum == std::numeric_limits<int64_t>::min() ||
+               shift > options.maximum_degree ||
+               span > options.maximum_degree)
+                return exact_expr();
+            exact_expr shifted = normalized * context.power(working_generators[i],
+                context.integer(-minimum));
+            normalized = context.expand(shifted,
+                std::min(options.maximum_nodes, options.maximum_matrix_entries));
+            if(!normalized.valid() ||
+               normalized.reachable_node_count() > options.maximum_nodes)
+                return exact_expr();
+            generator_offsets[i] = minimum;
+        }
+    }
     integration_expr_poly input{normalized};
     std::vector<size_t> counts;
     for(const auto &generator : working_generators){
@@ -4914,9 +4955,10 @@ static exact_expr integration_joint_primitives(
     if(working_generators.size() == 1)
         return integration_parametric_primitive_grid(context, input,
             working_generators, counts, variable, options,
-            rde_coefficient.valid() ? rde_coefficient : context.integer(0));
+            rde_coefficient.valid() ? rde_coefficient : context.integer(0),
+            generator_offsets);
     return integration_joint_primitive_grid(context, input, working_generators,
-        counts, variable, options, rde_coefficient);
+        counts, variable, options, rde_coefficient, generator_offsets);
 }
 
 static bool integration_normalize_expr_coefficient(
@@ -10584,8 +10626,11 @@ static exact_expr integration_parametric_primitive_grid(
     exact_context &context, const integration_expr_poly &input,
     const std::vector<exact_expr> &generators, const std::vector<size_t> &counts,
     const exact_expr &variable,
-    const risch_options &options, const exact_expr &a){
+    const risch_options &options, const exact_expr &a,
+    const std::vector<int64_t> &requested_offsets){
     if(generators.empty() || generators.size() != counts.size()) return exact_expr();
+    if(!requested_offsets.empty() && requested_offsets.size() != generators.size())
+        return exact_expr();
     for(const exact_expr &coefficient : input)
         if(!integration_exact_expression_tree(coefficient)) return exact_expr();
     for(const exact_expr &generator : generators)
@@ -10600,6 +10645,8 @@ static exact_expr integration_parametric_primitive_grid(
     size_t levels = 1;
     std::vector<size_t> steps;
     std::vector<exact_expr> derivatives;
+    std::vector<int64_t> offsets(generators.size(), 0);
+    if(!requested_offsets.empty()) offsets = requested_offsets;
     for(size_t axis = 0; axis < generators.size(); ++axis){
         if(!counts[axis] || counts[axis] - 1 > options.maximum_degree ||
            levels > options.maximum_matrix_entries / counts[axis]) return exact_expr();
@@ -10628,14 +10675,35 @@ static exact_expr integration_parametric_primitive_grid(
     std::vector<family> families{{numeric_value(1),
         integration_expr_poly(levels, context.integer(0))}};
     bool lower_elementary = integration_zero_poly(an);
+    size_t constant_level = levels;
+    if(lower_elementary){
+        size_t index = 0;
+        bool contains_constant = true;
+        for(size_t axis = 0; axis < generators.size(); ++axis){
+            if(offsets[axis] > 0 ||
+               offsets[axis] == std::numeric_limits<int64_t>::min()){
+                contains_constant = false;
+                break;
+            }
+            uint64_t coordinate = (uint64_t)(-offsets[axis]);
+            if(coordinate >= counts[axis]){
+                contains_constant = false;
+                break;
+            }
+            index += (size_t)coordinate * steps[axis];
+        }
+        if(contains_constant) constant_level = index;
+        else lower_elementary = false;
+    }
     for(size_t j = levels; j-- > 0;){
-        if(j == 0 && lower_elementary) break;
+        if(j == constant_level && lower_elementary) continue;
         std::vector<std::pair<integration_poly, integration_poly>> right;
         for(const auto &f : families){
             exact_expr rhs = context.value(f.forcing) * input[j];
             for(size_t axis = 0; axis < generators.size(); ++axis){
                 size_t exponent = (j / steps[axis]) % counts[axis];
-                if(exponent + 1 < counts[axis]) rhs = rhs - context.integer(exponent + 1) *
+                int64_t actual_exponent = offsets[axis] + (int64_t)exponent;
+                if(exponent + 1 < counts[axis]) rhs = rhs - context.integer(actual_exponent + 1) *
                     derivatives[axis] * f.coefficients[j + steps[axis]];
             }
             integration_poly n, d;
@@ -10678,11 +10746,12 @@ static exact_expr integration_parametric_primitive_grid(
         }
         if(!valid) continue;
         for(size_t j = 0; j < levels; ++j){
-            if(j == 0 && lower_elementary) continue;
+            if(j == constant_level && lower_elementary) continue;
             exact_expr error = context.differentiate(f.coefficients[j], variable) + a * f.coefficients[j];
             for(size_t axis = 0; axis < generators.size(); ++axis){
                 size_t exponent = (j / steps[axis]) % counts[axis];
-                if(exponent + 1 < counts[axis]) error = error + context.integer(exponent + 1) *
+                int64_t actual_exponent = offsets[axis] + (int64_t)exponent;
+                if(exponent + 1 < counts[axis]) error = error + context.integer(actual_exponent + 1) *
                     derivatives[axis] * f.coefficients[j + steps[axis]];
             }
             error = error - input[j];
@@ -10690,11 +10759,46 @@ static exact_expr integration_parametric_primitive_grid(
                error != context.integer(0)){ valid = false; break; }
         }
         if(!valid) continue;
+        // A shifted Laurent grid has a lower edge. Reject candidates whose
+        // derivative would create a monomial below that edge.
+        std::map<std::vector<int64_t>, exact_expr> boundary_terms;
+        for(size_t axis = 0; axis < generators.size() && valid; ++axis){
+            if(offsets[axis] == 0) continue;
+            for(size_t j = 0; j < levels; ++j){
+                if((j / steps[axis]) % counts[axis] != 0 ||
+                   f.coefficients[j] == context.integer(0)) continue;
+                std::vector<int64_t> target(generators.size());
+                for(size_t other = 0; other < generators.size(); ++other){
+                    size_t coordinate = (j / steps[other]) % counts[other];
+                    target[other] = offsets[other] + (int64_t)coordinate;
+                }
+                --target[axis];
+                exact_expr term = context.integer(offsets[axis]) *
+                    derivatives[axis] * f.coefficients[j];
+                auto found = boundary_terms.find(target);
+                if(found == boundary_terms.end())
+                    boundary_terms.emplace(std::move(target), std::move(term));
+                else found->second = context.simplify(found->second + term);
+            }
+        }
+        for(auto &entry : boundary_terms){
+            if(!integration_normalize_expr_coefficient(context, entry.second,
+                    variable, options.maximum_degree) ||
+               entry.second != context.integer(0)){
+                valid = false;
+                break;
+            }
+        }
+        if(!valid) continue;
         if(lower_elementary){
-            exact_expr residual = input[0];
+            exact_expr residual = input[constant_level];
             for(size_t axis = 0; axis < generators.size(); ++axis)
-                if(counts[axis] > 1) residual = residual -
-                    derivatives[axis] * f.coefficients[steps[axis]];
+                if(counts[axis] > 1){
+                    int64_t exponent = offsets[axis];
+                    if(exponent == 0)
+                        residual = residual - derivatives[axis] *
+                            f.coefficients[constant_level + steps[axis]];
+                }
             if(!integration_normalize_expr_coefficient(context, residual, variable,
                 options.maximum_degree)) continue;
             exact_expr lower = integration_rational_antiderivative(context, residual, variable);
@@ -10718,7 +10822,7 @@ static exact_expr integration_parametric_primitive_grid(
             exact_expr error = context.differentiate(lower, variable) - residual;
             if(!integration_normalize_expr_coefficient(context, error, variable,
                 options.maximum_degree) || error != context.integer(0)) continue;
-            f.coefficients[0] = lower;
+            f.coefficients[constant_level] = lower;
         }
         exact_expr candidate = context.integer(0);
         for(size_t j = 0; j < levels; ++j){
@@ -10726,7 +10830,10 @@ static exact_expr integration_parametric_primitive_grid(
             exact_expr term = f.coefficients[j];
             for(size_t axis = 0; axis < generators.size(); ++axis){
                 size_t exponent = (j / steps[axis]) % counts[axis];
-                if(exponent) term = term * context.power(generators[axis], context.integer(exponent));
+                int64_t actual_exponent = offsets[axis] + (int64_t)exponent;
+                if(actual_exponent)
+                    term = term * context.power(generators[axis],
+                        context.integer(actual_exponent));
             }
             candidate = candidate + term;
         }
